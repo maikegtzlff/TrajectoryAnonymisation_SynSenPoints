@@ -145,6 +145,9 @@ def get_cloaked_id(u_traj_gdf, sig_loc, cloaking_range, crs_stoppts=4326, crs_mc
         'gap_label'
     ] = 'last'
 
+    # all point_ids should be represented as integers, not text
+    u_traj_gdf[['prev_point', 'next_point']] = u_traj_gdf[['prev_point', 'next_point']].astype('Int64') 
+
 
     # update actual number of points lost
     #u_traj_gdf.loc[mask, 'diff'] = u_traj_gdf.loc[mask, 'diff'] - 1  # do not count yourself
@@ -159,9 +162,6 @@ def get_cloaked_id(u_traj_gdf, sig_loc, cloaking_range, crs_stoppts=4326, crs_mc
 #%% test function
 u_c_i_test, u_cloakinggeom_test = get_cloaked_id(u_t_akl, 2, range(400,500))
 u_c_i_test.head()
-
-#%%
-print(u_c_i_test['gap_label'].value_counts(dropna=False))
 
 #%% show full trajectory, colour by first and last
 u_c_i_test_tid = u_c_i_test[u_c_i_test['tid'] == u_c_i_test.tid.unique()[0]]
@@ -179,39 +179,178 @@ gdf_subset.explore(m=m,
 
 
 
-#%% look at these in qgis
-geom_cols = [col for col in u_c_i_test_fshrtstpth_tid.columns if u_c_i_test_fshrtstpth_tid[col].dtype.name == 'geometry']
-print(geom_cols)
-#%%
-gdf = u_c_i_test_tid.drop(columns=['mcp_geometry_raw', 'mcp_geometry_poi_rmvd'])
-gdf.explore()
-#%%
-gdf_lastFirst = u_c_i_test_tid.drop(columns=['mcp_geometry_raw', 'mcp_geometry_poi_rmvd'])
-
-
-#%%
-print(print(os.getcwd()))
-gdf.to_file("C:/Users/Maike/u_c_i_test_tid_min2e.gpkg", driver="GPKG")
-gdf_lastFirst.to_file("C:/Users/Maike/firstLast_min2e.gpkg", driver="GPKG")
-
-#%% raw tid
-u_t_akl_tid = u_t_akl[u_t_akl['tid'] == u_c_i_test.tid.unique()[0]] # '20190106_53d2729719dbdd937dc6ce9785d507034fc5ade0'
-geom_cols = [col for col in u_t_akl_tid.columns if u_t_akl_tid[col].dtype.name == 'geometry']
-print(geom_cols)
-u_t_akl_tid = u_t_akl_tid.drop(columns=['mcp_geometry_raw', 'mcp_geometry_poi_rmvd'])
-
-u_t_akl_tid.to_file("C:/Users/Maike/rawtid_min2e.gpkg", driver="GPKG")
-
-#%%
-geom_cols = [col for col in u_cloakinggeom_test.columns if u_cloakinggeom_test[col].dtype.name == 'geometry']
-print(geom_cols)
-u_cloakinggeom_test = u_cloakinggeom_test.drop(columns=['mcp_geometry', 'densified_geometry', 'longestline', 'mcp_centroid_geometry', 'randPoint_MCP'])
-#%%
-u_cloakinggeom_test.to_file("C:/Users/Maike/u_cloakinggeom_test_min2e.gpkg", driver="GPKG")
-
 
 #%% #################################################################
 def fill_cloaked_t(cloadked_t_gdf, mob_roadnetwork):
+    '''
+    cloadked_t_gdf should be mapmatched already
+    '''
+    # (0) remove original sensitive trajectory points
+
     # (1) find shortest path between first and last trajectory point before/after the cloaking zone
+    # (1a) get the trajectory points you want to connect as point geometries
+
+    # what if there is multiple gaps to fill?
+    origin = ct[ct['gap_label'] == 'last']
+    destination = ct[ct['gap_label'] == 'first']
+
+    origin.to_crs(4326, inplace=True)
+    destination.to_crs(4326, inplace=True)
+
+    destination['name'] = 'Start'
+    origin['name'] = 'End'
+
+    print(origin.crs)
+    print(destination.crs)
+
+    origin[['name', 'geometry']] # point geometry
 
     # (2) add trajectory points to shortest path - based on median movement behaviour
+
+#%%
+u_c_i_test_tid[u_c_i_test_tid['gap_label'].notna()]
+
+#%% this might be tedious, but is the best approach I can come up with right now
+import pandas as pd
+
+def get_odpairs(df):
+    """
+    input df must be map-matched
+    returns list of dfs, each containing an origin and its matching destination
+    """
+    lasts = df[df['gap_label'] == 'last'].copy()
+    origin_destination_list = []
+
+    for i in range(len(lasts)):
+        origin = lasts.iloc[[i]].copy()
+        origin['OriginDestination'] = 'origin'
+
+        destination_id = origin['next_point'].values[0]
+        destination = df[df['point_id_t'] == destination_id].copy()
+        destination['OriginDestination'] = 'destination'
+
+        #combined = pd.concat([origin, destination], ignore_index=True)
+        origin_destination_list.append(combined)
+      
+
+    return origin_destination_list
+
+
+
+#%%
+origindestination_l = get_odpairs(u_c_i_test_tid)
+
+origindestination_l[1]
+
+#%%
+#%% Function that gives back the shortest path. It can have many origins and destinations
+# based on https://github.com/bryanvallejo16/shortest-path-osm/blob/main/shortest_path_osm_updated_example.ipynb
+
+import pandas as pd
+import geopandas as gpd
+from shapely.geometry import LineString, Point
+import osmnx  as ox
+import networkx as nx
+import matplotlib.pyplot as plt
+
+import warnings
+warnings.filterwarnings('ignore')
+
+def shortest_path(od_df, network = 'drive'):
+    '''
+    origin and destination <geodataframe> crs 4326, network <str> drive, bike, walk
+    return shortest path <GeoDataFrame>
+    '''
+
+    convex = od_df.unary_union.convex_hull
+    
+    graph_extent = convex.buffer(0.02)
+    
+    # fetching graph
+    graph = ox.graph_from_polygon(graph_extent, network_type= network)
+    
+    # Reproject the graph
+    graph_proj = ox.project_graph(graph)
+    
+    # Get the GeoDataFrame
+    edges = ox.graph_to_gdfs(graph_proj, nodes=False)
+    
+    # Get CRS info UTM
+    CRS = edges.crs
+    
+    # sepearte origin destination pair into their own df
+    origin = od_df[od_df['OriginDestination'] == 'origin']
+    destination = od_df[od_df['OriginDestination'] == 'destination']
+
+    # Reproject all data
+    origin_proj = origin.to_crs(crs=CRS)
+    destination_proj = destination.to_crs(crs=CRS)
+    
+    # routes of shortest path
+    #routes = gpd.GeoDataFrame()
+    # update to include crs
+    routes = gpd.GeoDataFrame(columns=['geometry'], crs='EPSG:4326')
+    routes = routes.set_geometry('geometry')
+    
+    # Get nodes from the graph
+    nodes = ox.graph_to_gdfs(graph_proj, edges=False)
+    
+    # Iterate over origins and destinations
+    for oidx, orig in origin_proj.iterrows():
+        
+        # Find closest node from the graph --> point = (latitude, longitude)
+
+        closest_origin_node = ox.nearest_nodes(G=graph_proj, X=orig.geometry.x, Y=orig.geometry.y)
+        
+        # Iterate over targets
+        for tidx, target in destination_proj.iterrows():
+            # Find closest node from the graph --> point = (latitude, longitude)
+
+            closest_target_node = ox.nearest_nodes(graph_proj,  X=target.geometry.x, Y=target.geometry.y)
+
+            # Check if origin and target nodes are the same --> if they are --> skip
+            if closest_origin_node == closest_target_node:
+                print("Same origin and destination node. Skipping ..")
+                continue
+            
+            # Find the shortest path between the points
+            route = nx.shortest_path(graph_proj, 
+                                     source=closest_origin_node, 
+                                     target=closest_target_node, weight='length')
+        
+            # Extract the nodes of the route
+            route_nodes = nodes.loc[route]
+        
+            # Create a LineString out of the route
+            path = LineString(list(route_nodes.geometry.values))
+        
+            # Append the result into the GeoDataFrame
+            # routes = routes.append([[path]], ignore_index=True)
+            # updated to use concat instead of append
+            new_row = gpd.GeoDataFrame([[path]], columns=['geometry'], geometry='geometry', crs=routes.crs)
+            routes = pd.concat([routes, new_row], ignore_index=True)
+
+
+    # Add a column name
+    routes.columns = ['geometry']        
+
+    # Set geometry
+    routes = routes.set_geometry('geometry')
+    
+    # Set coordinate reference system
+    routes.crs = nodes.crs
+    
+    return routes  
+
+routes = shortest_path(origindestination_l[1])
+routes.head()
+#%%
+
+m = origindestination_l[1].explore(
+    column='OriginDestination',                       
+    tiles='CartoDB positron',                
+    marker_kwds={'radius': 6})
+
+routes.explore(
+    m=m,
+    color='black')
