@@ -354,3 +354,31 @@ m = origindestination_l[1].explore(
 routes.explore(
     m=m,
     color='black')
+
+
+
+#%% place  points on line string
+print(routes.crs)
+routes.to_crs(2193, inplace=True)
+print(routes.crs)
+
+line = routes.loc[0, 'geometry']
+
+from shapely.geometry import Point
+
+num_points = 10
+points = [line.interpolate(float(i) / (num_points - 1), normalized=True) for i in range(num_points)]
+
+# Convert to GeoDataFrame
+points_gdf = gpd.GeoDataFrame(geometry=points)
+points_gdf.set_crs(routes.crs, inplace=True)
+print(points_gdf.crs)
+
+m = origindestination_l[1].explore(
+    column='OriginDestination',                       
+    tiles='CartoDB positron',                
+    marker_kwds={'radius': 6})
+routes.explore(
+    m=m,
+    color='black')
+points_gdf.explore(m=m, color='black')
