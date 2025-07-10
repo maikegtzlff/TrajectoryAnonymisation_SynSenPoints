@@ -143,7 +143,156 @@ mapmatched_pollution_data.loc[mask, "inherited_gap_label"] = mapmatched_pollutio
 mapmatched_pollution_data[mapmatched_pollution_data["inherited_gap_label"].notna()]
 
 
+
+
+###################### connect points
 #%% identifying which last and first to connect - they are in the correct order/ the point ids that are closest to one another
+#%% this might be tedious, but is the best approach I can come up with right now
+import pandas as pd
+def get_odpairs(df): 
+    """
+    input df must be map-matched
+    returns list of dfs, each containing an origin and its matching destination
+    """
+    lasts = df[df['inherited_gap_label'] == 'last'].copy()
+    origin_destination_list = []
+
+    for i in range(len(lasts)):
+        origin = lasts.iloc[[i]].copy()
+        origin['OriginDestination'] = 'origin'
+
+        destination_id = origin['next_point'].values[0] 
+        destination = df[df['point_id_t'] == destination_id].copy()
+        # if neareast_valid_point_id is not NaN, replace destination id with this id - otherwise geometry is not mapmatched
+        if destination['nearest_valid_point_id'].notna().any():
+            # update destination_id
+            destination_id = destination['nearest_valid_point_id'].values[0] 
+            destination = df[df['point_id_t'] == destination_id].copy()
+
+        destination['OriginDestination'] = 'destination'
+
+        combined = pd.concat([origin, destination], ignore_index=True)
+        origin_destination_list.append(combined)
+      
+
+    return origin_destination_list
+
+#%%
+origindestination_l = get_odpairs(mapmatched_pollution_data)
+#%%
+origindestination_l[0]
+#%%
+origindestination_l[1]
+
+#%%
+origindestination_l[1].explore(tiles="CartoDB positron") # only one point? - because inherited_gaplabel is none
+
+
 
 
 #%% run shortest path between first and last point
+
+
+
+#%%
+#%% Function that gives back the shortest path. It can have many origins and destinations
+# based on https://github.com/bryanvallejo16/shortest-path-osm/blob/main/shortest_path_osm_updated_example.ipynb
+
+import pandas as pd
+import geopandas as gpd
+from shapely.geometry import LineString, Point
+import osmnx  as ox
+import networkx as nx
+import matplotlib.pyplot as plt
+
+import warnings
+warnings.filterwarnings('ignore')
+
+def shortest_path(od_df, network = 'drive'):
+    '''
+    origin and destination <geodataframe> crs 4326, network <str> drive, bike, walk
+    return shortest path <GeoDataFrame>
+    '''
+
+    convex = od_df.unary_union.convex_hull
+    
+    graph_extent = convex.buffer(0.02)
+    
+    # fetching graph
+    graph = ox.graph_from_polygon(graph_extent, network_type= network)
+    
+    # Reproject the graph
+    graph_proj = ox.project_graph(graph)
+    
+    # Get the GeoDataFrame
+    edges = ox.graph_to_gdfs(graph_proj, nodes=False)
+    
+    # Get CRS info UTM
+    CRS = edges.crs
+    
+    # sepearte origin destination pair into their own df
+    origin = od_df[od_df['OriginDestination'] == 'origin']
+    destination = od_df[od_df['OriginDestination'] == 'destination']
+
+    # Reproject all data
+    origin_proj = origin.to_crs(crs=CRS)
+    destination_proj = destination.to_crs(crs=CRS)
+    
+    # routes of shortest path
+    #routes = gpd.GeoDataFrame()
+    # update to include crs
+    routes = gpd.GeoDataFrame(columns=['geometry'], crs='EPSG:4326')
+    routes = routes.set_geometry('geometry')
+    
+    # Get nodes from the graph
+    nodes = ox.graph_to_gdfs(graph_proj, edges=False)
+    
+    # Iterate over origins and destinations
+    for oidx, orig in origin_proj.iterrows():
+        
+        # Find closest node from the graph --> point = (latitude, longitude)
+
+        closest_origin_node = ox.nearest_nodes(G=graph_proj, X=orig.geometry.x, Y=orig.geometry.y)
+        
+        # Iterate over targets
+        for tidx, target in destination_proj.iterrows():
+            # Find closest node from the graph --> point = (latitude, longitude)
+
+            closest_target_node = ox.nearest_nodes(graph_proj,  X=target.geometry.x, Y=target.geometry.y)
+
+            # Check if origin and target nodes are the same --> if they are --> skip
+            if closest_origin_node == closest_target_node:
+                print("Same origin and destination node. Skipping ..")
+                continue
+            
+            # Find the shortest path between the points
+            route = nx.shortest_path(graph_proj, 
+                                     source=closest_origin_node, 
+                                     target=closest_target_node, weight='length')
+        
+            # Extract the nodes of the route
+            route_nodes = nodes.loc[route]
+        
+            # Create a LineString out of the route
+            path = LineString(list(route_nodes.geometry.values))
+        
+            # Append the result into the GeoDataFrame
+            # routes = routes.append([[path]], ignore_index=True)
+            # updated to use concat instead of append
+            new_row = gpd.GeoDataFrame([[path]], columns=['geometry'], geometry='geometry', crs=routes.crs)
+            routes = pd.concat([routes, new_row], ignore_index=True)
+
+
+    # Add a column name
+    routes.columns = ['geometry']        
+
+    # Set geometry
+    routes = routes.set_geometry('geometry')
+    
+    # Set coordinate reference system
+    routes.crs = nodes.crs
+    
+    return routes  
+
+routes = shortest_path(origindestination_l[1])
+routes.head()
