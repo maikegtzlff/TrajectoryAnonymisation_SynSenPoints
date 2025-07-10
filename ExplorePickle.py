@@ -74,28 +74,35 @@ mapmatched_pollution_data[mapmatched_pollution_data["gap_label"].notna()]
 import pandas as pd
 import numpy as np
 
-# Step 1: Split into valid and invalid
+# Step 1: Split into invalid rows (need nearest point)
 invalid_rows = mapmatched_pollution_data[
-    mapmatched_pollution_data["gap_label"].notna() & 
+    mapmatched_pollution_data["gap_label"].notna() &
     mapmatched_pollution_data["geometry_failed"]
 ]
 
+# Step 2: Valid rows must have:
+# - geometry_failed == False
+# - cloaking == None (not 'sensitive', case-insensitive)
 valid_rows = mapmatched_pollution_data[
-    mapmatched_pollution_data["geometry_failed"] == False
+    (mapmatched_pollution_data["geometry_failed"] == False) &
+    (mapmatched_pollution_data["cloaking"].isna())
 ][["point_id_t"]].reset_index(drop=True)
 
-# Step 2: Define a function to find closest valid point_id
+valid_point_ids = valid_rows["point_id_t"].values.astype(int)
+
+# Step 3: Define nearest function
 def find_nearest_valid_point_id(row, valid_ids):
+    if len(valid_ids) == 0:
+        return np.nan
     diffs = np.abs(valid_ids - row["point_id_t"])
     return valid_ids[np.argmin(diffs)]
 
-# Step 3: Apply the function
-valid_point_ids = valid_rows["point_id_t"].values
-
+# Step 4: Apply the function
 mapmatched_pollution_data.loc[invalid_rows.index, "nearest_valid_point_id"] = invalid_rows.apply(
     lambda row: find_nearest_valid_point_id(row, valid_point_ids),
     axis=1
 )
+
 #%%
 mapmatched_pollution_data[mapmatched_pollution_data["nearest_valid_point_id"].notna()]
 #%% assign gap label to new point
@@ -134,3 +141,9 @@ mask = (
 mapmatched_pollution_data.loc[mask, "inherited_gap_label"] = mapmatched_pollution_data.loc[mask, "gap_label"]
 
 mapmatched_pollution_data[mapmatched_pollution_data["inherited_gap_label"].notna()]
+
+
+#%% identifying which last and first to connect - they are in the correct order/ the point ids that are closest to one another
+
+
+#%% run shortest path between first and last point
