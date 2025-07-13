@@ -114,29 +114,11 @@ route_nodes.explore(m=m) # nodes along shortest path
 origin_proj.explore(m=m, color='black', marker_kwds={'radius': 6}) # origin
 destination_proj.explore(m=m, color='black', marker_kwds={'radius': 6}) # destination
 
+n_o = nodes.loc[[closest_origin_node]]
+n_d = nodes.loc[[closest_destination_node]]
 n_o.explore(m=m, color='red') # origin
 n_d.explore(m=m, color='red') # destination
 
 
-
-#%%
-# Add a column name
-routes.columns = ['geometry']        
-routes # don't see a difference
-
-#%% 
-print(routes.geometry) # already has a geometry set
-print(routes.crs) # EPSG:32760, already has a crs
-
-
-#%%
-# Set geometry
-routes = routes.set_geometry('geometry')
-    
-# Set coordinate reference system
-routes.crs = nodes.crs
-    
-print(routes.geometry) # 
-print(routes.crs) # same as before
 
 
