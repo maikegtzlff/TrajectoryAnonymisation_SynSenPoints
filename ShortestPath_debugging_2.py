@@ -1,4 +1,19 @@
 #%%
+# based on https://github.com/bryanvallejo16/shortest-path-osm/blob/main/shortest_path_osm_updated_example.ipynb
+
+import pandas as pd
+import geopandas as gpd
+from shapely.geometry import LineString, Point
+import osmnx  as ox
+import networkx as nx
+import matplotlib.pyplot as plt
+
+import warnings
+warnings.filterwarnings('ignore')
+
+
+
+
 def shortest_path(od_df, network = 'drive', local_crs = 2193):
     '''
     origin and destination <geodataframe> crs 4326 (crs gets updated), --> one row for origin, one for destination, one df per origin destination pair
@@ -109,4 +124,6 @@ routes_l[0].explore(tiles='CartoDB positron')
 routes_l[1].explore(tiles='CartoDB positron')
 
 #%%
-pd.concat(routes_l) # tid
+import pandas as pd
+shortest_path_df = pd.concat(routes_l) # tid
+shortest_path_df
