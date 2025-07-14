@@ -10,7 +10,7 @@ def shortest_path(od_df, network = 'drive', local_crs = 2193):
     graph_extent = convex.buffer(0.02)
     
     # fetching graph
-    graph = ox.graph_from_polygon(graph_extent, network_type= 'drive')
+    graph = ox.graph_from_polygon(graph_extent, network_type= network)
     # Reproject the graph
     # graph_proj = ox.project_graph(graph) # estimates projected crs, why not set it to 2193 instead
     graph_proj = ox.project_graph(graph, to_crs=local_crs)
@@ -50,8 +50,10 @@ def shortest_path(od_df, network = 'drive', local_crs = 2193):
     
     # add attributes of points to connect
     shortest_route['uid'] = origin['uid'].unique()[0]
+    shortest_route['tid'] = origin['tid'].unique()[0]
     shortest_route['origin_point_id_t'] = origin['point_id_t'].unique()[0]
     shortest_route['destination_point_id_t'] = destination['point_id_t'].unique()[0]
+    shortest_route['shortest_path_id_od'] = shortest_route['origin_point_id_t'].astype('str') + '_' + shortest_route['destination_point_id_t'].astype('str') + '_' + shortest_route['uid']
     shortest_route['origin_point_id'] = origin['point_id'].unique()[0]
     shortest_route['destination_point_id'] = origin['point_id'].unique()[0]
     
@@ -70,7 +72,6 @@ def shortest_path(od_df, network = 'drive', local_crs = 2193):
     shortest_route['lon_closest_destination_node'] = nodes.loc[[closest_destination_node]]['lon'].unique()[0]
     shortest_route['lat_closest_destination_node'] = nodes.loc[[closest_destination_node]]['lat'].unique()[0]
     shortest_route['geom4326_closest_destination_node'] = nodes.loc[[closest_destination_node]]['geometry'].unique()[0]
-
     
     return(shortest_route) 
 
@@ -94,5 +95,18 @@ t_routes.explore(tiles='CartoDB positron')
 #n_d.explore(m=m, color='red') # destination
 
 
+#%% apply function to multiple df
+routes_l = []
+for i in origindestination_l:
+    route = shortest_path(i)
+    routes_l.append(route)
 
+len(routes_l)
 
+#%%
+routes_l[0].explore(tiles='CartoDB positron')
+#%%
+routes_l[1].explore(tiles='CartoDB positron')
+
+#%%
+pd.concat(routes_l) # tid
