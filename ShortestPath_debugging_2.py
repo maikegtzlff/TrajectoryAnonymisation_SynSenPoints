@@ -1,5 +1,5 @@
 #%%
-def shortest_path(od_df, network = 'drive'):
+def shortest_path(od_df, network = 'drive', local_crs = 2193):
     '''
     origin and destination <geodataframe> crs 4326 (crs gets updated), --> one row for origin, one for destination, one df per origin destination pair
     network <str> drive, bike, walk
@@ -11,30 +11,25 @@ def shortest_path(od_df, network = 'drive'):
     
     # fetching graph
     graph = ox.graph_from_polygon(graph_extent, network_type= 'drive')
-    print(graph.graph['crs'])    
     # Reproject the graph
-    graph_proj = ox.project_graph(graph) # estimates projected crs, why not set it to 2193 instead
-    print(graph_proj.graph['crs'])
+    # graph_proj = ox.project_graph(graph) # estimates projected crs, why not set it to 2193 instead
+    graph_proj = ox.project_graph(graph, to_crs=local_crs)
     
     # Get the GeoDataFrame
     edges = ox.graph_to_gdfs(graph_proj, nodes=False)
     
     # Get CRS info UTM
-    CRS = edges.crs
+    #local_crs = edges.crs
     
     # sepearte origin destination pair into their own df
     origin = od_df[od_df['OriginDestination'] == 'origin']
     destination = od_df[od_df['OriginDestination'] == 'destination']
     
-    print(origin.crs) 
-    print(destination.crs)
     
     # Reproject all data
-    origin_proj = origin.to_crs(crs=CRS)
-    destination_proj = destination.to_crs(crs=CRS)
+    origin_proj = origin.to_crs(crs=local_crs)
+    destination_proj = destination.to_crs(crs=local_crs)
     
-    print(origin_proj.crs) # 32760
-    print(destination_proj.crs)
     
     # nodes from the graph
     nodes = ox.graph_to_gdfs(graph_proj, edges=False)
@@ -81,9 +76,9 @@ def shortest_path(od_df, network = 'drive'):
 
 #%% add attributes to gdf of shortest path
 t_routes = shortest_path(origindestination_l[1])
+print(t_routes.head())
 t_routes.explore(tiles='CartoDB positron')
 
-t_routes.head()
 
 #%%
 #m = routes.explore(tiles='CartoDB positron')
