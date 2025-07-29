@@ -383,8 +383,15 @@ match_xy_tuple_decimal = [(Decimal(coord[0]), Decimal(coord[1])) for coord in ma
 # Prepare the data for export with 50 decimal places
 formatted_data = [(f"{coord[0]:.100f}", f"{coord[1]:.100f}") for coord in match_xy_tuple_decimal]
 
-# Specify the CSV file path
-csv_file_path = '//home/ubuntu/match_xy_tuple_r50_uber1.csv' # lat and lng column olny
+
+
+
+
+#%% export data
+base_path = '/home/ubuntu'
+
+#%% Specify the CSV file path
+csv_file_path = f'{base_path}/match_xy_tuple_UberRanui_{tid}.csv' # lat and lng column olny
 
 # Write the data to CSV
 with open(csv_file_path, mode='w', newline='') as file:
@@ -406,8 +413,10 @@ gdf_filter = pd.DataFrame(matched_tracks_dict["filter_xy_tuple"], columns=["orig
 gdf_filter["point_id"] = matched_tracks_dict["point_id"]
 gdf_filter['tid'] = tid
 
-gdf.to_csv('/home/ubuntu/uber1_mapmatched_match_xy.csv', index=False)
-gdf_filter.to_csv('/home/ubuntu/uber1_mapmatched_filter_xy.csv', index=False)
+gdf.to_csv(f'{base_path}/mapmatched_match_xy_UberRanui_{tid}.csv', index=False)
+gdf_filter.to_csv(f'{base_path}/mapmatched_filter_xy_UberRanui_{tid}.csv', index=False)
+
+print(f"{tid}: gdf and gdf_filter created and saved to csv.")
 
 #%%
 import geopandas as gpd
@@ -445,18 +454,24 @@ for i in range(len(point_ids)):
 gdf_all = gpd.GeoDataFrame(rows, geometry="geometry", crs="EPSG:4326")
 
 # Save to GeoPackage or CSV (GeoPackage keeps geometry, CSV does not)
-gdf_all.to_file("/home/ubuntu/uber1_mapmatched_all.gpkg", layer="matched_points", driver="GPKG")
+gdf_all.to_file(f"{base_path}/mapmatched_all_UberRanui_{tid}.gpkg", layer="matched_points", driver="GPKG")
 
 # Optionally export CSV without geometry
-gdf_all.drop(columns="geometry").to_csv("/home/ubuntu/uber1_mapmatched_all.csv", index=False)
+gdf_all.drop(columns="geometry").to_csv(f"{base_path}/mapmatched_all_UberRanui_{tid}.csv", index=False)
 
-print("gdf_all created and saved to GeoPackage and CSV.")
+print(f"{tid}: gdf_all created and saved to GeoPackage and CSV.")
 
 
 
 # %% Exporting the dictionary so it can be used for segmentation
 import pickle
-with open('/home/ubuntu/uber1_ngapipi_mapmatched_r50', 'wb') as file:
+with open(f'{base_path}/dict_mapmatched_UberRanui_{tid}', 'wb') as file:
     pickle.dump(matched_tracks_dict, file)
+
+print(f"{tid}: pickl created and saved to file.")
+
+
+
+
 
 
