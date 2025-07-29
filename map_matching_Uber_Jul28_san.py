@@ -18,12 +18,15 @@ sudo docker run -t -i -p 5000:5000 -v "/Users/kad/osrm-docker:/data" osrm/osrm-b
 import pandas as pd
 
 gps = pd.read_csv('t_Ranui_cloaked_20190102_1cad5c5545a7e3e59f3082127b3151ff78d6c6b4.csv')
+tid = gps.tid.unique()[0]
+print(tid)
 
 gps_cleaned = gps.dropna(axis=1)  #removing columns with NA
 print(f'NUMBER OF POINTS TO BE MAP MATCHED: {len(gps_cleaned)}')
 gps_cleaned = gps_cleaned.rename(columns={'lng_4326': 'LONGITUDE',
                           'lat_4326': 'LATITUDE'})
 coordinates_gps = gps_cleaned[["LONGITUDE","LATITUDE"]].apply(tuple, axis=1)
+
 #coordinates_gps = gps_cleaned.apply(tuple, axis=1)
 #gps_track = coordinates_gps.to_dict()
 # Create a dictionary for the single track with the coordinates
@@ -33,7 +36,7 @@ gps_track_dict = {
     }
 }
 
-print(gps_track_dict)  # This is the format you need to pass to MapMatchTracks
+#print(gps_track_dict)  # This is the format you need to pass to MapMatchTracks
 
 
 #%% clean data further, remove consecutive duplicate points and -9999
@@ -68,11 +71,12 @@ def clean_track_dict(track_dict, threshold=1e-8):
 gps_track_dict = clean_track_dict(gps_track_dict)
 
 print("Cleaned: ", len(gps_track_dict["track_id"]["filter_xy_tuple"]))
-print(gps_track_dict)
+#print(gps_track_dict)
 
 #%%
 def is_valid_coord(coord):
     return isinstance(coord, (list, tuple)) and len(coord) == 2 and all(isinstance(x, (int, float)) for x in coord)
+
 #%%
 # Open Source Routing Machine Map Matcher
 #   -calls local OSRM server match API
@@ -99,6 +103,7 @@ def MapMatcher(track:dict, xy_col:str='filter_xy_tuple', host:str='http://127.0.
     # format query
     #query = f'{host}/match/v1/bike/{geom_string}'
     query = f'{host}/match/v1/car/{geom_string}'
+    
 
     if debug and debug_mode == 'full':
         print('Executing query: ', query)
@@ -107,8 +112,8 @@ def MapMatcher(track:dict, xy_col:str='filter_xy_tuple', host:str='http://127.0.
     # execute request
     try:
         query_result = requests.get(query).json()
-        print("DEBUGGING")
-        print("OSRM response:", query_result)
+        #print("DEBUGGING")
+        #print("OSRM response:", query_result)
         if 'tracepoints' not in query_result:
             raise ValueError(f"OSRM response missing 'tracepoints': {query_result}")
 
@@ -176,7 +181,9 @@ def MapMatchTracks(tracks:dict, radius_m:int=5, annotations:bool=True, steps:boo
 
     # build suffix for osrm (convert parameters to the syntax osrm requires)
     steps_str = 'true' if steps else 'false'
-    config_suffix = f'?annotations=nodes&steps={steps_str}&geometries={geometries}&overview=full'
+    #config_suffix = f'?annotations=nodes&steps={steps_str}&geometries={geometries}&overview=full'
+    #config_suffix = f'?annotations=distance,names&steps={steps_str}&geometries={geometries}&overview=full'
+    config_suffix = f'?annotations=distance,speed,nodes&steps={steps_str}&geometries=geojson&overview=full'
     xy_col = f'{in_prefix}xy_tuple'
 
     # match each track
@@ -225,9 +232,9 @@ matched_tracks = MapMatchTracks(
 )
 # %%
 # Print the matched track results
-print(matched_tracks)
+#print(matched_tracks)
 # %%
-print(repr(matched_tracks))
+#print(repr(matched_tracks))
 
 # %% Creating a dictionary of the results
 # Extract track_id and its associated data
@@ -243,11 +250,11 @@ filter_xy_dict = {f"filter_point{i+1}": coord for i, coord in enumerate(filter_x
 # Convert match_xy_tuple to dictionary
 match_xy_dict = {f"match_point{i+1}": coord for i, coord in enumerate(match_xy_tuple)}
 
-print("Filter Coordinates Dictionary:")
-print(filter_xy_dict)
+#print("Filter Coordinates Dictionary:")
+#print(filter_xy_dict)
 
-print("\nMatch Coordinates Dictionary:")
-print(match_xy_dict)
+#print("\nMatch Coordinates Dictionary:")
+#print(match_xy_dict)
 # %%
 # Function to count decimal places
 def count_decimal_places(num):
@@ -268,7 +275,7 @@ decimal_places = [
     for coordinate_pair in coordinates_extracted
 ]
 
-print("Decimal places in the tuples:", decimal_places)
+#print("Decimal places in the tuples:", decimal_places)
 # %%
 # Example matched_tracks structure with tuple of coordinates
 
@@ -276,10 +283,10 @@ print("Decimal places in the tuples:", decimal_places)
 coordinates_raw_matched = matched_tracks[0]["track_id"]["match_xy_tuple"]
 
 # You can access the tuples and store them with full precision in the dictionary
-print('DEBUGGING coordinates_raw_matched')
-print(type(coordinates_raw_matched))
-print('trying to do coord[0] where coord is an integer, not a tuple or list.')
-print(coordinates_raw_matched)
+#print('DEBUGGING coordinates_raw_matched')
+#print(type(coordinates_raw_matched))
+#print('trying to do coord[0] where coord is an integer, not a tuple or list.')
+#print(coordinates_raw_matched)
 # list contains mostly tuples (longitude, latitude), but has two integer values -9999, -9999
 #matched_tracks_dict = {"match_xy_tuple": [(float(coord[0]), float(coord[1])) for coord in coordinates_raw_matched]} # WORKS FOR CYCLING NOT FOR UBER
 
@@ -290,16 +297,32 @@ if invalid_coords:
     for coord in invalid_coords:
         print(f" - {coord}") # (174.607505, -36.870063) all the same coordinate pairs, 26 times
 
-matched_tracks_dict = {"match_xy_tuple": [
-    (float(coord[0]), float(coord[1])) 
-    for coord in coordinates_raw_matched
-    if isinstance(coord, (list, tuple)) and len(coord) == 2
-]}
+#matched_tracks_dict = {"match_xy_tuple": [
+#    (float(coord[0]), float(coord[1])) 
+#    for coord in coordinates_raw_matched
+#    if isinstance(coord, (list, tuple)) and len(coord) == 2
+#]}
 
+# clean the existing field, do not overwrite the full dict
+cleaned_match_xy = [
+    (float(coord[0]), float(coord[1])) 
+    for coord in coordinates_raw_matched 
+    if isinstance(coord, (list, tuple)) and len(coord) == 2
+]
+# Replace just the field, keep the rest of the structure intact
+matched_tracks[0]["track_id"]["match_xy_tuple"] = cleaned_match_xy
+matched_tracks[0]["track_id"]["tid"] = tid
+
+# Reassign if needed
+matched_tracks_dict = matched_tracks[0]["track_id"]
 
 # Verify that decimal places are intact
 for coord in matched_tracks_dict["match_xy_tuple"]:
     print(coord)
+
+#%% add attributes
+matched_tracks_dict['tid'] = tid # adding tid - not stored in pickle
+
 
 # %%
 import csv
@@ -325,13 +348,13 @@ match_xy_tuple_decimal = [(Decimal(coord[0]), Decimal(coord[1])) for coord in ma
 formatted_data = [(f"{coord[0]:.100f}", f"{coord[1]:.100f}") for coord in match_xy_tuple_decimal]
 
 # Specify the CSV file path
-csv_file_path = '//home/ubuntu/match_xy_tuple_r50_uber1.csv'
+csv_file_path = '//home/ubuntu/match_xy_tuple_r50_uber1.csv' # lat and lng column olny
 
 # Write the data to CSV
 with open(csv_file_path, mode='w', newline='') as file:
     writer = csv.writer(file)
     writer.writerow(['Longitude', 'Latitude'])  # Column headers
-    writer.writerows(formatted_data)
+    writer.writerows(formatted_data) 
 
 print(f"Data has been exported to {csv_file_path}")
 
@@ -342,14 +365,25 @@ gdf = pd.DataFrame(match_xy_tuple)
 gdf.rename(columns = {0:'matched_longitude', 1:'matched_latitude'}, inplace = True)
 gdf_filter = pd.DataFrame.from_dict(filter_xy_tuple)
 gdf_filter.rename(columns = {0:'original_longitude', 1:'original_latitude'}, inplace = True)
-gdf_all = pd.DataFrame.from_dict(matched_tracks_dict) # Exporting all the data (follow this one)
+
+
+#gdf_all = pd.DataFrame.from_dict(matched_tracks_dict) # Exporting all the data (follow this one)
 
 
 coordinates = gdf.join(gdf_filter, how = 'outer')
 
-gdf.to_csv('/home/ubuntu/uber1_mapmatched_match_xy.csv')
-gdf_filter.to_csv('/home/ubuntu/uber1_mapmatched_filter_xy.csv')
-gdf_all.to_csv('/home/ubuntu/uber1_mapmatched_gdf.csv') #CSV with all data: this one is used for the segmentation code
+# add attributes
+gdf['tid'] = tid
+gdf_filter['tid'] = tid
+#gdf_all['tid'] = tid
+
+
+gdf.to_csv('/home/ubuntu/uber1_mapmatched_match_xy.csv') # matched lat & lng column plus tid
+gdf_filter.to_csv('/home/ubuntu/uber1_mapmatched_filter_xy.csv') # original lat & lng column plus tid
+
+#gdf_all.to_csv('/home/ubuntu/uber1_mapmatched_gdf.csv') # prev commment: CSV with all data: this one is used for the segmentation code
+# but gdf_all only includes match_xy_tuple plus tid
+
 # %% Exporting the dictionary so it can be used for segmentation
 import pickle
 with open('/home/ubuntu/uber1_ngapipi_mapmatched_r50', 'wb') as file:
