@@ -22,9 +22,11 @@ tid = gps.tid.unique()[0]
 print(tid)
 
 gps_cleaned = gps.dropna(axis=1)  #removing columns with NA
+
 print(f'NUMBER OF POINTS TO BE MAP MATCHED: {len(gps_cleaned)}')
 gps_cleaned = gps_cleaned.rename(columns={'lng_4326': 'LONGITUDE',
                           'lat_4326': 'LATITUDE'})
+
 coordinates_gps = gps_cleaned[["LONGITUDE","LATITUDE"]].apply(tuple, axis=1)
 
 #coordinates_gps = gps_cleaned.apply(tuple, axis=1)
@@ -32,7 +34,9 @@ coordinates_gps = gps_cleaned[["LONGITUDE","LATITUDE"]].apply(tuple, axis=1)
 # Create a dictionary for the single track with the coordinates
 gps_track_dict = {
     "track_id": {
-        "filter_xy_tuple":list(coordinates_gps)
+        "filter_xy_tuple":list(coordinates_gps),
+        # keep point_id
+        "point_id": list(gps_cleaned["point_id"])
     }
 }
 
@@ -43,27 +47,32 @@ gps_track_dict = {
 print("Original:", len(gps_track_dict["track_id"]["filter_xy_tuple"]))
 
 def clean_track_dict(track_dict, threshold=1e-8):
-    def remove_consecutive_duplicates(points):
-        cleaned = []
+    def remove_consecutive_duplicates(points, ids):
+        cleaned_points = []
+        cleaned_ids = []
         prev = None
-        for pt in points:
+        for pt, pid in zip(points, ids):
             if not (isinstance(pt, (list, tuple)) and len(pt) == 2):
-                print(f"Skipping invalid point: {pt}")
                 continue
             if (
                 prev is None
                 or abs(pt[0] - prev[0]) > threshold
                 or abs(pt[1] - prev[1]) > threshold
             ):
-                cleaned.append(pt)
+                cleaned_points.append(pt)
+                cleaned_ids.append(pid)
             prev = pt
-        return cleaned
+        return cleaned_points, cleaned_ids
 
     new_dict = {}
     for track_id, content in track_dict.items():
         coords = content.get("filter_xy_tuple", [])
-        cleaned_coords = remove_consecutive_duplicates(coords)
-        new_dict[track_id] = {"filter_xy_tuple": cleaned_coords}
+        ids = content.get("point_id", list(range(len(coords))))  # fallback
+        cleaned_coords, cleaned_ids = remove_consecutive_duplicates(coords, ids)
+        new_dict[track_id] = {
+            "filter_xy_tuple": cleaned_coords,
+            "point_id": cleaned_ids
+        }
 
     return new_dict
 
@@ -281,6 +290,7 @@ decimal_places = [
 
 # If you want to confirm the precision, let's print the tuple:
 coordinates_raw_matched = matched_tracks[0]["track_id"]["match_xy_tuple"]
+original_point_ids = gps_track_dict["track_id"]["point_id"]
 
 # You can access the tuples and store them with full precision in the dictionary
 #print('DEBUGGING coordinates_raw_matched')
@@ -304,21 +314,47 @@ if invalid_coords:
 #]}
 
 # clean the existing field, do not overwrite the full dict
-cleaned_match_xy = [
-    (float(coord[0]), float(coord[1])) 
-    for coord in coordinates_raw_matched 
-    if isinstance(coord, (list, tuple)) and len(coord) == 2
-]
+#Clean: convert only valid tuples, keep invalid as-is
+cleaned_match_xy = []
+for coord in coordinates_raw_matched:
+    if isinstance(coord, (list, tuple)) and len(coord) == 2:
+        cleaned_match_xy.append((float(coord[0]), float(coord[1])))
+    else:
+        cleaned_match_xy.append((-9999.0, -9999.0))  # or use None if you prefer
+
 # Replace just the field, keep the rest of the structure intact
+# Replace the field while keeping full alignment
 matched_tracks[0]["track_id"]["match_xy_tuple"] = cleaned_match_xy
-matched_tracks[0]["track_id"]["tid"] = tid
+matched_tracks[0]["track_id"]["point_id"] = original_point_ids  # Keep full lis
 
 # Reassign if needed
 matched_tracks_dict = matched_tracks[0]["track_id"]
+#matched_tracks_dict["point_id"] = gps_track_dict["track_id"]["point_id"]
 
-# Verify that decimal places are intact
-for coord in matched_tracks_dict["match_xy_tuple"]:
-    print(coord)
+# Step 1: Extract raw matched coordinates and point IDs
+match_xy_tuple_raw = matched_tracks_dict["match_xy_tuple"]
+point_ids_raw = matched_tracks_dict["point_id"]
+
+# Step 2: Clean and normalize match_xy_tuple, replacing invalid points with placeholders
+cleaned_match_xy = []
+for coord in match_xy_tuple_raw:
+    if isinstance(coord, (list, tuple)) and len(coord) == 2 and all(isinstance(c, (int, float)) for c in coord):
+        cleaned_match_xy.append((float(coord[0]), float(coord[1])))
+    else:
+        cleaned_match_xy.append((-9999.0, -9999.0))  # Placeholder for invalid points
+
+# Step 3: Keep full lists with placeholders, so lengths match original
+matched_tracks_dict["match_xy_tuple"] = cleaned_match_xy
+matched_tracks_dict["point_id"] = point_ids_raw  # unchanged
+
+# Optional: create an 'is_matched' boolean list flag
+matched_tracks_dict["is_matched"] = [
+    coord != (-9999.0, -9999.0) for coord in cleaned_match_xy
+]
+
+# Assert lengths still match
+assert len(matched_tracks_dict["point_id"]) == len(matched_tracks_dict["match_xy_tuple"])
+
 
 #%% add attributes
 matched_tracks_dict['tid'] = tid # adding tid - not stored in pickle
@@ -361,28 +397,62 @@ print(f"Data has been exported to {csv_file_path}")
 
 
 #%%
-gdf = pd.DataFrame(match_xy_tuple)
-gdf.rename(columns = {0:'matched_longitude', 1:'matched_latitude'}, inplace = True)
-gdf_filter = pd.DataFrame.from_dict(filter_xy_tuple)
-gdf_filter.rename(columns = {0:'original_longitude', 1:'original_latitude'}, inplace = True)
-
-
-#gdf_all = pd.DataFrame.from_dict(matched_tracks_dict) # Exporting all the data (follow this one)
-
-
-coordinates = gdf.join(gdf_filter, how = 'outer')
-
-# add attributes
+gdf = pd.DataFrame(matched_tracks_dict["match_xy_tuple"], columns=["matched_longitude", "matched_latitude"])
+gdf["point_id"] = matched_tracks_dict["point_id"]
+gdf["is_matched"] = matched_tracks_dict["is_matched"]
 gdf['tid'] = tid
+
+gdf_filter = pd.DataFrame(matched_tracks_dict["filter_xy_tuple"], columns=["original_longitude", "original_latitude"])
+gdf_filter["point_id"] = matched_tracks_dict["point_id"]
 gdf_filter['tid'] = tid
-#gdf_all['tid'] = tid
+
+gdf.to_csv('/home/ubuntu/uber1_mapmatched_match_xy.csv', index=False)
+gdf_filter.to_csv('/home/ubuntu/uber1_mapmatched_filter_xy.csv', index=False)
+
+#%%
+import geopandas as gpd
+from shapely.geometry import Point
+
+# Prepare lists from matched_tracks_dict
+matched_coords = matched_tracks_dict["match_xy_tuple"]
+filter_coords = matched_tracks_dict["filter_xy_tuple"]
+point_ids = matched_tracks_dict["point_id"]
+is_matched_flags = matched_tracks_dict.get("is_matched", [True]*len(point_ids))  # fallback if missing
+tid = matched_tracks_dict.get("tid", None)
+
+# Create GeoDataFrame rows with matched point geometry and all attributes
+rows = []
+for i in range(len(point_ids)):
+    matched_coord = matched_coords[i] if i < len(matched_coords) else (-9999.0, -9999.0)
+    filter_coord = filter_coords[i] if i < len(filter_coords) else (-9999.0, -9999.0)
+    pid = point_ids[i]
+    matched_flag = is_matched_flags[i] if i < len(is_matched_flags) else False
+
+    # Geometry column for matched points (use Point or None if invalid)
+    geometry = Point(matched_coord) if matched_flag else None
+
+    rows.append({
+        "point_id": pid,
+        "matched_longitude": matched_coord[0],
+        "matched_latitude": matched_coord[1],
+        "original_longitude": filter_coord[0],
+        "original_latitude": filter_coord[1],
+        "is_matched": matched_flag,
+        "tid": tid,
+        "geometry": geometry
+    })
+
+gdf_all = gpd.GeoDataFrame(rows, geometry="geometry", crs="EPSG:4326")
+
+# Save to GeoPackage or CSV (GeoPackage keeps geometry, CSV does not)
+gdf_all.to_file("/home/ubuntu/uber1_mapmatched_all.gpkg", layer="matched_points", driver="GPKG")
+
+# Optionally export CSV without geometry
+gdf_all.drop(columns="geometry").to_csv("/home/ubuntu/uber1_mapmatched_all.csv", index=False)
+
+print("gdf_all created and saved to GeoPackage and CSV.")
 
 
-gdf.to_csv('/home/ubuntu/uber1_mapmatched_match_xy.csv') # matched lat & lng column plus tid
-gdf_filter.to_csv('/home/ubuntu/uber1_mapmatched_filter_xy.csv') # original lat & lng column plus tid
-
-#gdf_all.to_csv('/home/ubuntu/uber1_mapmatched_gdf.csv') # prev commment: CSV with all data: this one is used for the segmentation code
-# but gdf_all only includes match_xy_tuple plus tid
 
 # %% Exporting the dictionary so it can be used for segmentation
 import pickle
