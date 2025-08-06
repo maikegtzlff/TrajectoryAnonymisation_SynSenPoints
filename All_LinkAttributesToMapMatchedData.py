@@ -607,11 +607,20 @@ def shortest_path(od_df, network = 'drive', local_crs = 2193):
 #%%
 routes_l = []
 failed_odids = []
+
+l = od_df['odid'].nunique()
+n = 0
+
 for odid, group in od_df.groupby('odid'):
+    n = n + 1
     route = shortest_path(group)  # <- you need to pass the group, not the odid
     if route is not None:
-        routes_l.append(route)
         # could save to geopackage if needed (i.e., lists causing machine to crash. Parquet is problematic with multiple geometry columns)
+        print(f'writing {n}/{l} to geopackage')
+        output_path = f"D:/paper2/Data/Output/Ranui_cloaked_2sig100150/Ranui_shortestPath/Ranui_shrtstpth_{odid}.gpkg"
+        route.to_file(output_path, driver="GPKG")
+
+        routes_l.append(route)
 
     else:
         #print(f"Failed for odid {odid}") # getting this print statement (with more info) from the function itself
