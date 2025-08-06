@@ -420,243 +420,69 @@ gdf_orig_mapmatched = gpd.read_parquet("//tsclient/R/Paper2_LinkingTrajectories/
 
 
 
-
-
-
 #%%###################### connect points ######################
-#%% if final_gap_label_working is false, points cannot be connected
+
+#%% function to get odpairs
+# ignoring invaild geometries etc in the df
+# ensure all point ids are integer, not float
+
+def get_valid_od(tgdf):
+    '''
+    returns input for shortest path function, i.e., df with valid od pairs to cover cloaking geometries
+
+    '''
+
+    # cleaning up point ids for origin destination id
+    tgdf[["next_point", "prev_point"]] = tgdf[["next_point", "prev_point"]].astype("Int64")
+
+    # get od id based on point_id_t, next_point and prev_point (both based on pointd_id_t, aka only unique per tid)
+    # adding the tid to the odid should make it unique
+    tgdf["odid"] = np.where(
+        tgdf["origin_destination"] == "origin",
+        tgdf["point_id_t"].astype(str) + "_" + tgdf["next_point"].astype(str) + "_" + tgdf["tid"].astype(str),
+        np.where(
+            tgdf["origin_destination"] == "destination",
+            tgdf["prev_point"].astype(str) + "_" + tgdf["point_id_t"].astype(str) + "_" + tgdf["tid"].astype(str),
+            np.nan
+        )
+    )
+
+    # only return the origin destination pair 
+    od_df = tgdf[tgdf["odid"].notna()]
+    
+    # requirements for valid origin destination 
+    # (1) both origin and destination must have valid geometries
+    od_df_geom = od_df[od_df['final_gap_label_working'] == True]
+
+    # Number and percentage of invalid geometries
+    num_invalid_geom = len(od_df) - len(od_df_geom)
+    pct_invalid_geom = (num_invalid_geom / len(od_df)) * 100
+    print(f'Number of origin or destinations with invalid geometries: {num_invalid_geom} ({pct_invalid_geom:.2f}%)')
 
 
+    # (2) origin and destination must be a pair, cannot have a origin without a destination and vice versa
+    # (2a) counting odids, must appear twice to be a pair
+    odid_counts = od_df_geom['odid'].value_counts()
+    valid_odids = odid_counts[odid_counts == 2].index
+    # (2b) only keep rows with those odids
+    valid_odids_df = od_df_geom[od_df_geom['odid'].isin(valid_odids)] 
 
+    # Number and percentage of unmatched pairs
+    num_unmatched_pairs = len(od_df_geom) - len(valid_odids_df)
+    pct_unmatched_pairs = (num_unmatched_pairs / len(od_df_geom)) * 100
+    print(f'Number of origin or destinations not as a pair: {num_unmatched_pairs} ({pct_unmatched_pairs:.2f}%)')
 
+    
+    # add info on valid odids to df
+    tgdf['origin_destination_valid'] = tgdf['odid'].isin(valid_odids)
 
+    return(tgdf, valid_odids_df)
 
-
-
-
-
-
-
-
-
-#%%#%% identifying which last and first to connect - they are in the correct order/ the point ids that are closest to one another
-#%% this might be tedious, but is the best approach I can come up with right now
-import pandas as pd
-def get_odpairs(df): 
-    """
-    input df must be map-matched
-    one df per df
-    returns list of dfs, each containing an origin and its matching destination
-    """
-    lasts = df[df['inherited_gap_label'] == 'last'].copy()
-    origin_destination_list = []
-
-    for i in range(len(lasts)):
-        origin = lasts.iloc[[i]].copy()
-        origin['OriginDestination'] = 'origin'
-
-        destination_id = origin['next_point'].values[0] 
-        destination = df[df['point_id_t'] == destination_id].copy()
-        # if neareast_valid_point_id is not NaN, replace destination id with this id - otherwise geometry is not mapmatched
-        if destination['nearest_valid_point_id'].notna().any():
-            # update destination_id
-            destination_id = destination['nearest_valid_point_id'].values[0] 
-            destination = df[df['point_id_t'] == destination_id].copy()
-
-        destination['OriginDestination'] = 'destination'
-
-        combined = pd.concat([origin, destination], ignore_index=True)
-        origin_destination_list.append(combined)
-      
-
-    return origin_destination_list
-
-#%% updated function
-import pandas as pd
-
-def get_odpairs_mtid(df): 
-    """
-    Input df must be map-matched and include a 'tid' column.
-    Returns list of DataFrames, each with an origin and destination point (tid-wise).
-    """
-    origin_destination_list = []
-
-    # Ensure it's grouped by trajectory ID
-    for tid, group in df.groupby('tid'):
-        group = group.sort_values('point_id_t')  # optional: ensure correct order
-
-        lasts = group[group['inherited_gap_label'] == 'last'].copy()
-
-        for i in range(len(lasts)):
-            origin = lasts.iloc[[i]].copy()
-            origin['OriginDestination'] = 'origin'
-
-            destination_id = origin['next_point'].values[0]
-            destination = group[group['point_id_t'] == destination_id].copy()
-
-            # Handle nearest_valid_point_id if necessary
-            if destination['nearest_valid_point_id'].notna().any():
-                destination_id = destination['nearest_valid_point_id'].values[0]
-                destination = group[group['point_id_t'] == destination_id].copy()
-
-            if destination.empty:
-                continue  # skip if no valid destination found
-
-            destination['OriginDestination'] = 'destination'
-
-            combined = pd.concat([origin, destination], ignore_index=True)
-            origin_destination_list.append(combined)
-
-    return origin_destination_list
-
-#%%
-def get_odpairs_mtid_odid(df): 
-    """
-    Input df must be map-matched and include a 'tid' column.
-    Returns list of DataFrames, each with an origin and destination point (tid-wise), and adds a unique 'od_id'.
-    """
-    origin_destination_list = []
-    od_counter = 0  # Unique OD pair counter
-
-    for tid, group in df.groupby('tid'):
-        group = group.sort_values('point_id_t')  # optional: ensure correct order
-
-        lasts = group[group['inherited_gap_label'] == 'last'].copy()
-
-        for i in range(len(lasts)):
-            origin = lasts.iloc[[i]].copy()
-            origin['OriginDestination'] = 'origin'
-
-            destination_id = origin['next_point'].values[0]
-            destination = group[group['point_id_t'] == destination_id].copy()
-
-            if destination['nearest_valid_point_id'].notna().any():
-                destination_id = destination['nearest_valid_point_id'].values[0]
-                destination = group[group['point_id_t'] == destination_id].copy()
-
-            if destination.empty:
-                continue
-
-            destination['OriginDestination'] = 'destination'
-
-            combined = pd.concat([origin, destination], ignore_index=True)
-
-            # Add unique od_id
-            combined['od_id'] = f"{tid}_{origin['point_id_t'].values[0]}_{destination['point_id_t'].values[0]}"
-
-            origin_destination_list.append(combined)
-            od_counter += 1
-
-    return origin_destination_list
-
+    
 
 
 #%%
-origindestination_l = get_odpairs_mtid_odid(gdf_orig_mapmatched)
-
-#%%
-print(gdf_orig_mapmatched.cloaking.unique()) # sensitive! can't be - STILL
-print(gdf_orig_mapmatched.is_matched.unique()) # can't be False
-gdf_orig_mapmatched['match_geometry'].isnull().any() # can't be True
-# --> look at input for od_pairs
-# input is the map matched df, can have sensitive points at this stage as they have not been removed yet
-
-# focus on geometry of map matched points for now
-
-#%%
-print('length of list', len(origindestination_l)) # 12,810 df?!
-print(type(origindestination_l))
-print('elements in list', type(origindestination_l[0]))
-
-#%% 
-print('number of points should be the same')
-print(len(gdf_orig_mapmatched)) # 162,707  points
-total_points = sum(len(df) for df in origindestination_l)
-print(f"Total number of points: {total_points}") # 25,620 - less points
-
-#%%
-print(origindestination_l[0].od_id.unique()) # one id for the same od pair
-origindestination_l[0] # only one destination origin pair - good
-
-
-#%%
-print(len(origindestination_l[0])) # 2 points
-print(origindestination_l[0].uid.unique()) # one user
-print(origindestination_l[0].tid.unique()) # one tid 
-
-origindestination_l[0]['OriginDestination'].value_counts(dropna=False)
-# one origin, one destination
-
-#%%
-print(len(origindestination_l[1])) # 2 points
-print(origindestination_l[1].uid.unique()) # one user
-print(origindestination_l[1].tid.unique()) # one tid 
-origindestination_l[1]['OriginDestination'].value_counts(dropna=False)
-#%%
-print(len(origindestination_l[1234])) # 2 points
-print(origindestination_l[1234].uid.unique()) # one user
-print(origindestination_l[1234].tid.unique()) # one tid 
-origindestination_l[1234]['OriginDestination'].value_counts(dropna=False)
-
-
-# %%
-counts = gdf_orig_mapmatched['inherited_gap_label'].value_counts(dropna=False)
-print(counts) # why is there 31,474 firsts, but only 19,479 lasts
-
-#%% can i check whether every first has a last assigned?
-# thhe next step is pariging up origin destination pairs, i.e., each df in should have the length of 2
-all_two = all(len(od_df) == 2 for od_df in origindestination_l)
-print("All origin-destination pairs have exactly 2 rows:", all_two) # True, good
-
-# If you want to know which ones don't:
-not_two = [i for i, od_df in enumerate(origindestination_l) if len(od_df) != 2]
-print("Indices with length not equal to 2:", not_two)
-
-# seems to work even though number ofo 'first' and 'last' lavels are not the same
-
-
-#%% must implement that origin and destination are not the same node
-
-#%% origin and destination must have a valid geometry
-od_pairs_df = pd.concat(origindestination_l, ignore_index=True)
-od_pairs_df
-#%%
-print(od_pairs_df.cloaking.unique()) # sensitive! can't be
-print(od_pairs_df.is_matched.unique()) # can't be False
-od_pairs_df['match_geometry'].isnull().any() # can't be True
-# --> look at input for od_pairs
-# input is the map matched df, can have sensitive points at this stage as they have not been removed yet
-
-#%%
-print(len(od_pairs_df))
-print(od_pairs_df.od_id.nunique()) # should be half of previous print statement
-# check geometry
-print(od_pairs_df.geometry) # match column as expected,
-# some do not have a geometry! why?
-#%%
-missing_geom = od_pairs_df[od_pairs_df.geometry.isna()]
-#%%%
-print(missing_geom.geometry_failed.unique())
-print(missing_geom.is_matched.unique()) # False and consecutive duplicate 
-# consecutive duplicate should have a geometry
-print(missing_geom.match_geometry.unique())
-
-missing_geom # 2,029 out of 25,620 # geometry_failed is both True and False
-
-
-
-
-#%%
-#%% does valid rows work? because some of the origin destination pairs to not have a geometry
-# also some of the inhgeridted gap_lable- are None. why? how? are those the onees with no geormetry perhaphs? what is going on??
-# no others also have none geometry
-# some have none geometry even though is_matched says conesecutive duplicate
-
-# are any of them sensitive? shouldn't be. but I have seen some stop_ids
-
-missing_geom.cloaking.unique() # sensitive! can't be
-
-
+gdf_orig_mapmatched_od, od_df = get_valid_od(gdf_orig_mapmatched)
 
 
 #%% might just run with it for now - then compare shortest path geometries
@@ -698,8 +524,8 @@ def shortest_path(od_df, network = 'drive', local_crs = 2193):
     #local_crs = edges.crs
     
     # sepearte origin destination pair into their own df
-    origin = od_df[od_df['OriginDestination'] == 'origin']
-    destination = od_df[od_df['OriginDestination'] == 'destination']
+    origin = od_df[od_df['origin_destination'] == 'origin']
+    destination = od_df[od_df['origin_destination'] == 'destination']
     
     
     # Reproject all data
