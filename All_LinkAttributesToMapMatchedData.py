@@ -283,6 +283,11 @@ gdf_orig_mapmatched['gap_label_working'].value_counts(dropna=False)
 
 #%%
 gdf_orig_mapmatched_backup = gdf_orig_mapmatched.copy()
+print(gdf_orig_mapmatched_backup.crs) # has crs
+
+#%%
+gdf_orig_mapmatched = gdf_orig_mapmatched_backup.copy()
+print(gdf_orig_mapmatched.crs) # has crs
 
 #%% point ids for gap labels are tid specifc, so run code for each tid
 # find the nearest valid point - must look at the full df for this user to find the nearest valid point, valid point will not be included in gaplabel_false df
@@ -301,6 +306,11 @@ gdf_orig_mapmatched_backup = gdf_orig_mapmatched.copy()
     # previous/nect point must have valid match_geometry
 
     # ADD THAT NEW POINT CAN ALSO NOT BE cloaking == sensitive
+
+# TURN THIS INTO A FUNCTION
+# ADD THE NEXT TO STEPS OF 
+# (1) SETTING THE CRS TO THE FINAL MATCHED GEOMETRY AND
+# (2) UPDATING THE GAP_LABEL
 
 # Ensure new columns exist before the loop
 gdf_orig_mapmatched['nearest_valid_point_id_t'] = None
@@ -357,13 +367,9 @@ for tid, group in gdf_orig_mapmatched.groupby("tid"):
                 gdf_orig_mapmatched.at[idx, 'reason_no_nearest_valid_point_id_t'] = 'no valid geometry'
                 print(f"[‼] Unexpected: No valid match found for non-edge point_id_t={point_id}, tid={tid}, direction={direction}")
 
-
+print(gdf_orig_mapmatched.crs) # has crs
 gdf_orig_mapmatched
 
-#%%
-gaplabel_false = gdf_orig_mapmatched[gdf_orig_mapmatched["gap_label_working"] == False]
-print(gaplabel_false.nearest_valid_point_id.unique()) # none
-gaplabel_false[['nearest_valid_point_id', 'nearest_valid_geometry', 'reason_no_nearest_valid_point_id_t']]
 
 #%% simply update the geometry column to nearest_valid_geometry if needed
 # no need for complex merges etc
@@ -372,23 +378,15 @@ gdf_orig_mapmatched['final_match_geometry'] = np.where(
     gdf_orig_mapmatched['nearest_valid_geometry'],
     gdf_orig_mapmatched['match_geometry']
 )
+
+
 # set goemetry to new final column
-gdf_orig_mapmatched.set_geometry('final_match_geometry', inplace=True)
+gdf_orig_mapmatched['final_match_geometry'].crs = gdf_orig_mapmatched.crs
+gdf_orig_mapmatched.set_geometry('final_match_geometry', inplace=True) # losing crs info here?
+print(gdf_orig_mapmatched.crs) # has crs
 
 # there will be some points with no geometry but that is ok (for now)
-#%% do we need to update the final gap_label working?  once points have a nearest_valid_geometry the original gap_label now works
-t = gdf_orig_mapmatched[gdf_orig_mapmatched['gap_label_working'] == False]
-t[t['final_match_geometry'].isna()] # 199 points
-#%% get total gap label points
-gdf_orig_mapmatched['gap_label'].value_counts(dropna=False)
-# 1904 last plus 1683 first = 3587
-#%%
-t[t['final_match_geometry'].notna()] # --> update gap_label_working for theres
 
-
-# probably have to update nearest prev_point/nrearest next point too
-# no we do not, because the meaningful prev/next points are marked as last/first --> invalid geometries have been updated with valid ones
-# or they are simply invalid
 
 #%% update gap_label_working column 
 gdf_orig_mapmatched['final_gap_label_working'] = np.where(
@@ -396,7 +394,7 @@ gdf_orig_mapmatched['final_gap_label_working'] = np.where(
     True,
     gdf_orig_mapmatched['gap_label_working']
 )
-gdf_orig_mapmatched['final_gap_label_working'].value_counts(dropna=False)
+#gdf_orig_mapmatched['final_gap_label_working'].value_counts(dropna=False)
 
 
 #%% export gdf so that i can shelve VM and save credits
@@ -432,6 +430,16 @@ def get_valid_od(tgdf):
 
     '''
 
+    # work with origin destination intead of first/last
+    tgdf['origin_destination'] = np.where(
+        tgdf['final_gap_label_working'] == True, # ensures that only gap labels with valid geometries are being taken into account
+        np.where(
+            tgdf['gap_label'] == 'last', 'origin',
+            np.where(tgdf['gap_label'] == 'first', 'destination', np.nan)
+        ),
+        np.nan
+    )
+
     # cleaning up point ids for origin destination id
     tgdf[["next_point", "prev_point"]] = tgdf[["next_point", "prev_point"]].astype("Int64")
 
@@ -448,33 +456,33 @@ def get_valid_od(tgdf):
     )
 
     # only return the origin destination pair 
-    od_df = tgdf[tgdf["odid"].notna()]
+    od_df = tgdf[tgdf["odid"].notna()].copy()
     
     # requirements for valid origin destination 
     # (1) both origin and destination must have valid geometries
-    od_df_geom = od_df[od_df['final_gap_label_working'] == True]
-
+    #od_df_geom = od_df[od_df['final_gap_label_working'] == True] # handled above
     # Number and percentage of invalid geometries
-    num_invalid_geom = len(od_df) - len(od_df_geom)
-    pct_invalid_geom = (num_invalid_geom / len(od_df)) * 100
-    print(f'Number of origin or destinations with invalid geometries: {num_invalid_geom} ({pct_invalid_geom:.2f}%)')
+    #num_invalid_geom = len(od_df) - len(od_df_geom)
+    #pct_invalid_geom = (num_invalid_geom / len(od_df)) * 100
+    #print(f'Number of origin or destinations with invalid geometries: {num_invalid_geom} ({pct_invalid_geom:.2f}%)')
 
 
     # (2) origin and destination must be a pair, cannot have a origin without a destination and vice versa
     # (2a) counting odids, must appear twice to be a pair
-    odid_counts = od_df_geom['odid'].value_counts()
+    odid_counts = od_df['odid'].value_counts()
     valid_odids = odid_counts[odid_counts == 2].index
     # (2b) only keep rows with those odids
-    valid_odids_df = od_df_geom[od_df_geom['odid'].isin(valid_odids)] 
+    valid_odids_df = od_df[od_df['odid'].isin(valid_odids)] 
 
     # Number and percentage of unmatched pairs
-    num_unmatched_pairs = len(od_df_geom) - len(valid_odids_df)
-    pct_unmatched_pairs = (num_unmatched_pairs / len(od_df_geom)) * 100
+    num_unmatched_pairs = len(od_df) - len(valid_odids_df)
+    pct_unmatched_pairs = (num_unmatched_pairs / len(od_df)) * 100
     print(f'Number of origin or destinations not as a pair: {num_unmatched_pairs} ({pct_unmatched_pairs:.2f}%)')
 
     
     # add info on valid odids to df
-    tgdf['origin_destination_valid'] = tgdf['odid'].isin(valid_odids)
+    tgdf['origin_destination_valid'] = tgdf['odid'].isin(valid_odids).where(tgdf['odid'].notna())
+
 
     return(tgdf, valid_odids_df)
 
@@ -483,7 +491,7 @@ def get_valid_od(tgdf):
 
 #%%
 gdf_orig_mapmatched_od, od_df = get_valid_od(gdf_orig_mapmatched)
-
+gdf_orig_mapmatched_od[gdf_orig_mapmatched_od['odid'].notna()]
 
 #%% might just run with it for now - then compare shortest path geometries
 #%% run shortest path between first and last point
@@ -526,6 +534,9 @@ def shortest_path(od_df, network = 'drive', local_crs = 2193):
     # sepearte origin destination pair into their own df
     origin = od_df[od_df['origin_destination'] == 'origin']
     destination = od_df[od_df['origin_destination'] == 'destination']
+    # store odid info
+    odid = od_df['odid'].unique()[0]
+    print(f'processing {odid}')
     
     
     # Reproject all data
@@ -576,14 +587,12 @@ def shortest_path(od_df, network = 'drive', local_crs = 2193):
     # add attributes of points to connect
     shortest_route['uid'] = origin['uid'].unique()[0]
     shortest_route['tid'] = origin['tid'].unique()[0]
-    shortest_route['origin_point_id_t'] = origin['point_id_t'].unique()[0]
-    shortest_route['destination_point_id_t'] = destination['point_id_t'].unique()[0]
-    shortest_route['shortest_path_id_od'] = shortest_route['origin_point_id_t'].astype('str') + '_' + shortest_route['destination_point_id_t'].astype('str') + '_' + shortest_route['uid']
-    shortest_route['origin_point_id'] = origin['point_id'].unique()[0]
-    shortest_route['destination_point_id'] = origin['point_id'].unique()[0]
+
+    shortest_route['shortest_path_id_od'] = odid
     
-    shortest_route['origin_match_geometry'] = origin['match_geometry'].unique()[0]
-    shortest_route['destination_match_geometry'] = destination['match_geometry'].unique()[0]
+    shortest_route['origin_match_geometry'] = origin['final_match_geometry'].unique()[0]
+    shortest_route['destination_match_geometry'] = destination['final_match_geometry'].unique()[0]
+
     
     # add attributes of closest node
     shortest_route['osmid_closest_origin_node'] = closest_origin_node
@@ -602,7 +611,17 @@ def shortest_path(od_df, network = 'drive', local_crs = 2193):
 
 #%%
 routes_l = []
-for i in origindestination_l:
-    route = shortest_path(i)
-    routes_l.append(route)
+failed_odids = []
+for odid, group in od_df.groupby('odid'):
+    route = shortest_path(group)  # <- you need to pass the group, not the odid
+    if route is not None:
+        output_path = f"D:/paper2/Data/Output/Ranui_cloaked_2sig100150/Ranui_shortestPath/Ranui_shrtstpth_{odid}.parquet"
+        route.to_parquet(output_path, index=False)
+        routes_l.append(route)
+    else:
+        print(f"Failed for odid {odid}")
+        failed_odids.append(odid)
+        
+
+routes_gdf = gpd.GeoDataFrame(pd.concat(routes_l, ignore_index=True), crs=routes_l[0].crs)
 
