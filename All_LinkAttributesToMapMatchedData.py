@@ -536,7 +536,7 @@ def shortest_path(od_df, network = 'drive', local_crs = 2193):
     destination = od_df[od_df['origin_destination'] == 'destination']
     # store odid info
     odid = od_df['odid'].unique()[0]
-    print(f'processing {odid}')
+    #print(f'processing {odid}')
     
     
     # Reproject all data
@@ -567,13 +567,8 @@ def shortest_path(od_df, network = 'drive', local_crs = 2193):
     # Extract the nodes of the route
     route_nodes = nodes.loc[route] # gdf of nodes along the shortest path
     
-    # debugging
-    print('DEBUGGING')
-    print(od_df.tid.unique())
-    print(route)
-    print(route_nodes)
     if route[0] == route[-1]:
-        print("Origin and destination are the same node! Skipping.")
+        print(f"Origin and destination are the same node for od pai {odid}! Skipping.")
         return None  # for now
 
 
@@ -615,11 +610,11 @@ failed_odids = []
 for odid, group in od_df.groupby('odid'):
     route = shortest_path(group)  # <- you need to pass the group, not the odid
     if route is not None:
-        output_path = f"D:/paper2/Data/Output/Ranui_cloaked_2sig100150/Ranui_shortestPath/Ranui_shrtstpth_{odid}.parquet"
-        route.to_parquet(output_path, index=False)
         routes_l.append(route)
+        # could save to geopackage if needed (i.e., lists causing machine to crash. Parquet is problematic with multiple geometry columns)
+
     else:
-        print(f"Failed for odid {odid}")
+        #print(f"Failed for odid {odid}") # getting this print statement (with more info) from the function itself
         failed_odids.append(odid)
         
 
