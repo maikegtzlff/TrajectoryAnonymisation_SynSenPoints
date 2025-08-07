@@ -536,6 +536,8 @@ def shortest_path(od_df, network = 'drive', local_crs = 2193):
     destination = od_df[od_df['origin_destination'] == 'destination']
     # store odid info
     odid = od_df['odid'].unique()[0]
+    uid_bckup = origin['uid'].unique()[0]
+    tid_bckup = origin['tid'].unique()[0]
     #print(f'processing {odid}')
     
     
@@ -562,16 +564,40 @@ def shortest_path(od_df, network = 'drive', local_crs = 2193):
     closest_origin_node = ox.nearest_nodes(G=graph_proj, X=origin_proj.geometry.x, Y=origin_proj.geometry.y)[0]
     closest_destination_node = ox.nearest_nodes(G=graph_proj, X=destination_proj.geometry.x, Y=destination_proj.geometry.y)[0]
     # find shortest routes between nodes
-    # # list of nodes along the shortest path
+    # list of nodes along the shortest path
     route = nx.shortest_path(graph_proj, source=closest_origin_node, target=closest_destination_node, weight='length')
     # Extract the nodes of the route
     route_nodes = nodes.loc[route] # gdf of nodes along the shortest path
     
     if route[0] == route[-1]:
-        print(f"Origin and destination are the same node for od pai {odid}! Skipping.")
+        print(f"Origin and destination are the same node for od pair {odid}! Skipping.")
         return None  # for now
 
+    # extract the edges along the route for more attributes
+    edge_data = []
+    for u, v in zip(route[:-1], route[1:]):
+        edge_dict = graph_proj.get_edge_data(u, v)
+        edge = edge_dict[0] if isinstance(edge_dict, dict) else edge_dict
 
+        if 'geometry' in edge:
+            geom = edge['geometry']
+        else:
+            geom = LineString([(graph_proj.nodes[u]['x'], graph_proj.nodes[u]['y']),
+                            (graph_proj.nodes[v]['x'], graph_proj.nodes[v]['y'])])
+
+        edge_data.append({
+            'uid' : uid_bckup,
+            'tid' : tid_bckup,
+            'shortest_path_id_od': odid,
+            'u_start_node': u,
+            'v_end_node': v,
+            'osmid': edge.get('osmid'),
+            'name': edge.get('name'),
+            'length': edge.get('length'),
+            'maxspeed': edge.get('maxspeed'),
+            'geometry': geom
+        })
+    edge_gdf = gpd.GeoDataFrame(edge_data, geometry='geometry', crs=graph_proj.graph['crs'])
 
     # Create a LineString out of the route
     path = LineString(list(route_nodes.geometry.values))
@@ -584,6 +610,9 @@ def shortest_path(od_df, network = 'drive', local_crs = 2193):
     shortest_route['tid'] = origin['tid'].unique()[0]
 
     shortest_route['shortest_path_id_od'] = odid
+    shortest_route['origin_timestamp'] = origin['unix_timestamp'].unique()[0]
+    shortest_route['destination_timestamp'] = destination['unix_timestamp'].unique()[0]
+
     
     shortest_route['origin_match_geometry'] = origin['final_match_geometry'].unique()[0]
     shortest_route['destination_match_geometry'] = destination['final_match_geometry'].unique()[0]
@@ -602,8 +631,50 @@ def shortest_path(od_df, network = 'drive', local_crs = 2193):
     shortest_route['lat_closest_destination_node'] = nodes.loc[[closest_destination_node]]['lat'].unique()[0]
     shortest_route['geom4326_closest_destination_node'] = nodes.loc[[closest_destination_node]]['geometry'].unique()[0]
     
-    return(shortest_route) 
+    return(shortest_route, edge_gdf) 
 
+# run for 127m 
+# should have added edge data! like start node, end node, length, maxspeed etc
+
+#%% updated function to include egde attributes
+
+random_odid = od_df['odid'].dropna().sample(n=3, random_state=1)
+od_df_sample = od_df[od_df['odid'].isin(random_odid)]
+
+
+routes_l_sample = []
+edges_l_sample = []
+
+failed_odids_sample = []
+
+l = od_df['odid'].nunique()
+n = 0
+
+for odid, group in od_df_sample.groupby('odid'):
+    n = n + 1
+    route, edge = shortest_path(group)  # <- you need to pass the group, not the odid
+    if route is not None:
+        # could save to geopackage if needed (i.e., lists causing machine to crash. Parquet is problematic with multiple geometry columns)
+        #print(f'writing {n}/{l} to geopackage')
+        #output_path = f"D:/paper2/Data/Output/Ranui_cloaked_2sig100150/Ranui_shortestPath/Ranui_shrtstpth_{odid}.gpkg"
+        #route.to_file(output_path, driver="GPKG")
+
+        routes_l_sample.append(route)
+        edges_l_sample.append(edge)
+
+
+    else:
+        #print(f"Failed for odid {odid}") # getting this print statement (with more info) from the function itself
+        failed_odids_sample.append(odid)
+        
+
+routes_gdf_sample = gpd.GeoDataFrame(pd.concat(routes_l_sample, ignore_index=True), crs=routes_l_sample[0].crs)
+edges_gdf_sample = gpd.GeoDataFrame(pd.concat(edges_l_sample, ignore_index=True), crs=edges_l_sample[0].crs)
+
+routes_gdf_sample.head()
+
+#%%
+edges_gdf_sample.head()
 #%%
 routes_l = []
 failed_odids = []
@@ -628,4 +699,42 @@ for odid, group in od_df.groupby('odid'):
         
 
 routes_gdf = gpd.GeoDataFrame(pd.concat(routes_l, ignore_index=True), crs=routes_l[0].crs)
+routes_gdf.head()
 
+#%%
+total_odids = od_df['odid'].nunique()
+failed_count = len(failed_odids)
+failed_percentage = (failed_count / total_odids) * 100
+
+print("Total unique odids:", total_odids)
+print("Number of failed odids:", failed_count)
+print(f"Percentage of failed odids (same osm node for both origin and destination): {failed_percentage:.2f}%")
+
+
+#%%
+len(routes_gdf) # do I want to keep record of the ones that did not produce a shortest path?
+
+#%% store detailed infor on odids witouth shortest path
+failed_odids_df = pd.DataFrame(failed_odids, columns=['odid'])  
+failed_odids_df['shortest_path_id_od'] = np.nan
+failed_odids_df['sp_fail_comment'] = 'od have same osm node'
+failed_odids_df.head() # leave this here for now
+
+
+#%% add points to the shortest path
+# add some info to the shortest path line
+# length of shortest path
+print(routes_gdf.crs) # must be in m
+routes_gdf['shortestpath_m'] = routes_gdf.length
+
+#%%timestamps of origin destination --> calculate time difference
+routes_gdf[['origin_point_id_t', 'destination_point_id_t']] = routes_gdf['shortest_path_id_od'].str.split('_', expand=True)[[0, 1]]
+routes_gdf.head()
+# number of point ids cloaked is not of interest becuase the number could be high due to the points being clustered
+# i.e., difference in points on road vs points in a cluster 
+
+
+#%% functions are in p2_syn_functions.py
+# no useful function for after shortest path has been found
+
+# get timestamps 
