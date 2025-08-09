@@ -752,6 +752,9 @@ akl_speedlimits = gpd.clip(akl_speedlimits, suburbs)
 akl_speedlimits.explore() # only main roads
 
 
+
+
+
 #%% add speed to raw trajectories
 # load 'raw' trajectories (not map matched) and clip to Ranui
 import geopandas as gpd
@@ -761,242 +764,52 @@ t_Ranui = gpd.read_file('D:\paper2\Data\Output\Ranui_cloaked_2sig100150/t_Ranui_
 # 5 users
 
 # calculate speed for non stop segments only
-t_Ranui_speednostops = t_Ranui[t_Ranui['stop_id_bckp'].isna()]
-t_Ranui_speednostops
+t_Ranui_nostops = t_Ranui[t_Ranui['stop_id_bckp'].isna()]
+t_Ranui_nostops
 
 
-#%%
-tid_raw_ptcount = t_Ranui_speednostops['tid'].value_counts().reset_index()
-tid_raw_ptcount.columns = ['tid', 'n']
-tid_raw_ptcount['n'].min() # at least 2 points, good. explains why speed and distance can be calculated
-#%% better to count like this
-tid_raw_ptcount_2 = t_Ranui_speednostops.groupby('tid').size().reset_index(name='n')
-tid_raw_ptcount_2.columns = ['tid', 'n']
-tid_raw_ptcount_2['n'].min() # 2
-#%%
+#%% calculate speed in movingpandas
 import movingpandas as mpd
-import pandas as pd
+traj_collection_ns = mpd.TrajectoryCollection(t_Ranui_nostops, traj_id_col='tid', t='datetime_loc_tz')
 
-print(t_Ranui_speednostops.crs)
-print(len(t_Ranui_speednostops)) # 58990
+#%% calculating speed etc for teh full trajCollection results in different speeds than when calculating speed for each trajectory
+# the manual speed calculation aligns with the speed calculation in a for loop
+# therefore calculate speed for each tid in a for loop and not for the full traj collections
+#traj_collection_ns.add_distance(overwrite=True)
+#traj_collection_ns.add_speed(overwrite=True)
+#traj_collection_ns.add_acceleration(overwrite=True)
+#traj_collection_ns.add_direction(overwrite=True)
+#traj_collection_ns.add_timedelta(overwrite=True)
 
-traj_collection_ns = mpd.TrajectoryCollection(t_Ranui_speednostops, traj_id_col='tid', t='datetime_loc_tz')
-print(traj_collection_ns.trajectories[0].df.crs)
+#%% use for loop to calculate speed
+import numpy as np
 
 for traj in traj_collection_ns.trajectories:
     #print(f"Trajectory ID: {traj.id}")
-    traj.add_distance(overwrite=True, name='distance')
+    traj.add_distance(overwrite=True, name='distance_m')
     traj.add_speed(overwrite=True, name='speed_kmh', units=('km', 'h'))
 
+    traj.add_acceleration(overwrite=True, name='acceleration')
+    traj.add_direction(overwrite=True, name='direction')
+    traj.add_timedelta(overwrite=True, name='timedelta')
+    
+    # moving pandas calculates speed, direction etc in relation to the previous point
+    # therefore, the first point of a trajectory should not have a speed value
+    # moving pandas, however, copy and pastes the value from the second to the first point to the first point
+    # can force the first speed to be nan:
+    traj.df['speed_kmkh_nan'] = traj.df['speed_kmh']  # copy existing speed
+    traj.df.loc[traj.df.index[0], 'speed_kmkh_nan'] = np.nan  # set first to NaN
 
-t_Ranui_speednostops_mpd = pd.concat([traj.df.assign(tid=traj.id) for traj in traj_collection_ns.trajectories])
-t_Ranui_speednostops_mpd = t_Ranui_speednostops_mpd.reset_index()  
+traj_collection_ns
 
+# export mpd traj to gdf
+t_Ranui_speednostops = traj_collection_ns.to_point_gdf()
+t_Ranui_speednostops = t_Ranui_speednostops.reset_index()
 
-print(len(t_Ranui_speednostops_mpd)) # 58990, same as before
-tid_mpd_ptcount = t_Ranui_speednostops_mpd['tid'].value_counts().reset_index()
-tid_mpd_ptcount.columns = ['tid', 'n']
-print(tid_mpd_ptcount['n'].min()) # 2, good
-
-print('min speed', round(t_Ranui_speednostops_mpd.speed_kmh.min(), 2)) # 0
-print('mean speed', round(t_Ranui_speednostops_mpd.speed_kmh.mean(), 2)) # 0
-print('median speed', round(t_Ranui_speednostops_mpd.speed_kmh.median(), 2)) # 0.4 --> raw GPS tracks have a lot of idle or slow points or gaps
-print('max speed', round(t_Ranui_speednostops_mpd.speed_kmh.max(), 2)) #150
-print('std', round(t_Ranui_speednostops_mpd.speed_kmh.std(), 2)) #150
-
-t_Ranui_speednostops_mpd.head()
-
-
-#%% look at tids of speed_kmh AND distance 0
-t_Ranui_speednostops_0 = t_Ranui_speednostops[((t_Ranui_speednostops['speed_kmh'] == 0) & (t_Ranui_speednostops['distance'] == 0))].copy()
-print(len(t_Ranui_speednostops_0)) #2550
-t_Ranui_speednostops_0.tid.unique()
-
-#%%
-t_Ranui_speednostops[t_Ranui_speednostops['tid'] == '20190104_1cad5c5545a7e3e59f3082127b3151ff78d6c6b4']
-# only has two points, both 0
-
-#%%
-t_Ranui_speednostops[t_Ranui_speednostops['tid'] == '20190109_1cad5c5545a7e3e59f3082127b3151ff78d6c6b4']
-# only has two points, both 0
-
-#%%
-tid_ptcount_0 = t_Ranui_speednostops[t_Ranui_speednostops['tid'].isin(t_Ranui_speednostops_0.tid.unique())]['tid'].value_counts().reset_index()
-tid_ptcount_0.columns = ['tid', 'n']
-print(tid_ptcount_0['n'].min()) # 2
-print(tid_ptcount_0['n'].max()) # 516 - so not all are 2 
-#%% better way of counting
-t_Ranui_speednostops_0tid = t_Ranui_speednostops[t_Ranui_speednostops['tid'].isin(t_Ranui_speednostops_0.tid.unique())]
-
-tid_ptcount_0_2 = t_Ranui_speednostops_0tid.groupby('tid').size().reset_index(name='n')
-tid_ptcount_0_2.columns = ['tid', 'n']
-tid_ptcount_0_2['n'].min() # 2
-
-tid_ptcount_0[tid_ptcount_0['n'] == tid_ptcount_0['n'].max()] # tid 20190109_1cad5c5545a7e3e59f3082127b3151ff78d6c6b4
-# still says 516
-
-#%%
-t_Ranui_speednostops[t_Ranui_speednostops['tid'] == '20190109_1cad5c5545a7e3e59f3082127b3151ff78d6c6b4'] # but it only has two points. why would it count as 516?
-#%%
-rows = t_Ranui_speednostops[t_Ranui_speednostops['tid'] == '20190109_1cad5c5545a7e3e59f3082127b3151ff78d6c6b4']
-print(len(rows))          # Should print 516
-print(rows.head(10))      # Print first 10 rows
-print(rows.tail(10))      # Print last 10 rows
-
-#%%
-# How many rows does each DataFrame contain?
-print(len(t_Ranui_speednostops))       # You said this gave 2 for the TID
-print(len(t_Ranui_speednostops_0tid))  # This probably includes the 516 rows
-#%%
-print(len(t_Ranui_speednostops[t_Ranui_speednostops['tid']=='20190109_1cad5c5545a7e3e59f3082127b3151ff78d6c6b4']))       
-print(len(t_Ranui_speednostops_0tid[t_Ranui_speednostops_0tid['tid']=='20190109_1cad5c5545a7e3e59f3082127b3151ff78d6c6b4'])) 
-
-#%%
-tid_ptcount_0_2 = t_Ranui_speednostops_0tid.groupby('tid').size().reset_index(name='n')
-tid_ptcount_0_2[tid_ptcount_0_2['tid'] == '20190109_1cad5c5545a7e3e59f3082127b3151ff78d6c6b4']
-
-#%%
-t_Ranui_speednostops[t_Ranui_speednostops['tid'] == '20190109_1cad5c5545a7e3e59f3082127b3151ff78d6c6b4']
-
-#%%
-count_df = t_Ranui_speednostops.groupby('tid').size().reset_index(name='n')
-count_df.columns = ['tid', 'n']
-c_max = count_df['n'].max() 
-print(c_max) # 516
-
-# look at the tid with the max count
-t_max = count_df[count_df['n'] == c_max]
-t_max_tid = t_max['tid'].unique()[0]
-
-# look at all records linked to this tid
-t = t_Ranui_speednostops[t_Ranui_speednostops['tid'] == t_max_tid]
-
-#%%
-t_sorted = t.sort_values(by='point_id_t', ascending=True)
-t_sorted # first point is not 0 speed, but 0 distance
-# because speed is calcualted to the NEXT point
-# so why does the last point have speed and distance=
-
-#%% calculate speed and distance manually for this tid
-t = t_Ranui_speednostops[t_Ranui_speednostops['tid'] == t_max_tid]
-
-traj_collection_ns_t = mpd.TrajectoryCollection(t, traj_id_col='tid', t='datetime_loc_tz')
-print(traj_collection_ns_t.trajectories[0].df.crs)
-
-for traj in traj_collection_ns_t.trajectories:
-    #print(f"Trajectory ID: {traj.id}")
-    traj.add_distance(overwrite=True, name='distance')
-    traj.add_speed(overwrite=True, name='speed_kmh', units=('km', 'h'))
-
-
-t_Ranui_speednostops_mpd_t = pd.concat([traj.df.assign(tid=traj.id) for traj in traj_collection_ns_t.trajectories])
-t_Ranui_speednostops_mpd_t = t_Ranui_speednostops_mpd_t.reset_index()  
-t_Ranui_speednostops_mpd_t # first and last stop have seepd calculation
-
-#%%
-traj = traj_collection_ns_t.trajectories[0]
-print(traj.df[['speed_kmh']].head(5))
-print(traj.df[['speed_kmh']].shift(-1).head(5))
+t_Ranui_speednostops.head(10)
 
 
 
-#%% work through a basic exmaple
-from shapely.geometry import Point
-from datetime import datetime
-
-df = pd.DataFrame(
-    [
-        {"geometry": Point(0, 0), "t": datetime(2018, 1, 1, 12, 0, 0)},
-        {"geometry": Point(6, 0), "t": datetime(2018, 1, 1, 12, 0, 6)},
-        {"geometry": Point(6, 6), "t": datetime(2018, 1, 1, 12, 0, 11)},
-        {"geometry": Point(9, 9), "t": datetime(2018, 1, 1, 12, 0, 14)},
-    ]
-).set_index("t")
-gdf = gpd.GeoDataFrame(df, crs=31256)
-toy_traj = mpd.Trajectory(gdf, 1)
-
-toy_traj.add_speed(overwrite=True)
-toy_traj.df # aölos has a speed at the first and last point
-
-#%%
-toy_traj.add_direction(overwrite=True)
-toy_traj.df
-
-#%% difference between points
-toy_traj.add_timedelta(overwrite=True)
-toy_traj.df
-
-#%%
-toy_traj.add_acceleration(
-    overwrite=True, name="acceleration (mph/s)", units=("mi", "h", "s")
-)
-toy_traj.df
-
-#%%
-toy_traj.add_distance(overwrite=True)
-toy_traj.df
-#%% force first speed to be nan?
-import numpy as np
-traj.df.loc[traj.df.index[0], 'speed'] = np.nan
-
-
-#%% look at first two speeds of each tid
-import pandas as pd
-
-# Assuming your DataFrame is called df and looks like:
-# df columns include ['tid', 'speed', ...]
-
-# Group by 'tid' and extract first two speed values per group
-first_two_speeds = t_Ranui_speednostops_mpd.groupby('tid')['speed_kmh'].apply(lambda x: x.head(2).tolist())
-
-# Convert the result to a DataFrame for easier viewing
-result_df = first_two_speeds.reset_index(name='first_two_speeds')
-
-print(result_df)
-
-#%% or:
-# Function to check if first two speeds are equal for a group
-def first_two_speeds_equal(speeds):
-    speeds = speeds.head(2)
-    return len(speeds) == 2 and speeds.iloc[0] == speeds.iloc[1]
-
-# Apply the function to each tid group
-speed_check = t_Ranui_speednostops_mpd.groupby('tid')['speed_kmh'].apply(first_two_speeds_equal)
-
-# Check if all are True
-all_equal = speed_check.all()
-
-print("Are the first two speeds equal for all tids?", all_equal) # ANSWER I HAVE BEEN LOOKING FOR
-
-
-
-
-
-
-#%% make sure input doesn't have columns to be overwiten
-t_Ranui_speednostops = t_Ranui_speednostops.drop(['speed_kmh', 'distance'], axis=1)
-t_Ranui_speednostops.head()
-
-#%%
-traj_collection_ns = mpd.TrajectoryCollection(t_Ranui_speednostops, traj_id_col='tid', t='datetime_loc_tz')
-
-traj_collection_ns.add_distance(overwrite=True)
-print('added distance')
-traj_collection_ns.add_speed(overwrite=True)
-print('added speed')
-traj_collection_ns.add_acceleration(overwrite=True)
-print('added acceleration')
-traj_collection_ns.add_direction(overwrite=True)
-print('added direction')
-traj_collection_ns.add_timedelta(overwrite=True)
-print('added timedelta')
-
-
-#%%
-point_gdf = traj_collection_ns.to_point_gdf()
-point_gdf = point_gdf.reset_index()
-
-point_gdf.head()
 #%% adding notes on first and last points to check on speed  visually
 import numpy as np
 import pandas as pd
@@ -1010,46 +823,17 @@ def mark_first_last(group):
     # Other rows remain NaN/None
     return result
 
-point_gdf['traj_first_last'] = point_gdf.groupby('tid').apply(mark_first_last).droplevel(0)
-point_gdf[['tid', 'traj_first_last']].head(10)
-#%%
-point_gdf.head(10)
+t_Ranui_speednostops['traj_first_last'] = t_Ranui_speednostops.groupby('tid').apply(mark_first_last).droplevel(0)
+
+print(t_Ranui_speednostops[['tid', 'traj_first_last']].head(10))
+t_Ranui_speednostops.head(10)
 
 #%% useful code for synthetic traj?
-point_gdf['time_diff_s'] = point_gdf['timedelta'].dt.total_seconds()
-point_gdf['speed_kmh_manual'] = point_gdf['distance'] / point_gdf['time_diff_s'] * 3.6
+# calculate speed manually
+t_Ranui_speednostops['time_diff_s'] = t_Ranui_speednostops['timedelta'].dt.total_seconds()
+t_Ranui_speednostops['speed_kmh_manual'] = t_Ranui_speednostops['distance_m'] / t_Ranui_speednostops['time_diff_s'] * 3.6
 
-point_gdf.head(10) # not the same as from moving pandas!
-
-#%% manual and mpd speed the same?
-mask = point_gdf['speed_kmh_manual'].notna()
-result = (point_gdf.loc[mask, 'speed'] == point_gdf.loc[mask, 'speed_kmh_manual']).all()
-result
-
-
-#%% use for loop and compare results
-traj_collection_point_gdf = mpd.TrajectoryCollection(point_gdf, traj_id_col='tid', t='datetime_loc_tz')
-
-
-for traj in traj_collection_point_gdf.trajectories:
-    #print(f"Trajectory ID: {traj.id}")
-    traj.add_distance(overwrite=True, name='distance_forloop')
-    traj.add_speed(overwrite=True, name='speed_kmh_foorloop', units=('km', 'h'))
-
-
-    traj.add_acceleration(overwrite=True, name='acceleration_forloop')
-    traj.add_direction(overwrite=True, name='direction_forloop')
-    traj.add_timedelta(overwrite=True, name='timedelta_forloop')
-
-traj_collection_point_gdf
-
-#%%
-point_gdf_forloop = traj_collection_point_gdf.to_point_gdf()
-point_gdf_forloop = point_gdf_forloop.reset_index()
-
-point_gdf_forloop.head(10)
-
-#%% compare speed
+t_Ranui_speednostops.head(10) 
 
 
 
@@ -1057,65 +841,16 @@ point_gdf_forloop.head(10)
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-#%% filter out rows where both speed_kmh and distance are exactly 0
-t_Ranui_speednostops_not0 = t_Ranui_speednostops[~((t_Ranui_speednostops['speed_kmh'] == 0) & (t_Ranui_speednostops['distance'] == 0))].copy()
-t_Ranui_speednostops_not0
-
-#%% lare there still points with 0 speed?
-t_Ranui_speednostops_not0[t_Ranui_speednostops_not0['speed_kmh'] == 0]  # no
-
-#%% but there are columns with 0 distance but there is a speed....
-# t_Ranui_speednostops_not0 has length 56440
-t = t_Ranui_speednostops_not0[t_Ranui_speednostops_not0['distance'] == 0].copy()
-t# 1004 rows
-
-#%% 1004 rows, how many per tid?
-len(t_Ranui_speednostops_not0[t_Ranui_speednostops_not0['distance'] == 0]) == t_Ranui_speednostops_not0[t_Ranui_speednostops_not0['distance'] == 0]['tid'].nunique() 
-# True
-# same number of tid as length --> each tid with points of distance 0 only has one point!
-# not the right answer, because we are only looking at distances of 0, the tid might have more points
-
-#%%
-tid_ptcount = t_Ranui_speednostops_not0['tid'].value_counts().reset_index()
-tid_ptcount.columns = ['tid', 'n']
-tid_ptcount['n'].min()
-
-# they proboably only become 0 once the 0kmh and 0km distance onces are removed. these must be the starting trajectory points
-
-
-#%% look at the trajectories with only one point
-tid_ptcount0 = tid_ptcount[tid_ptcount['n'] == 1]['tid'].unique()
-print(len(tid_ptcount0)) ## 2 points
-
-t_Ranui_speednostops_not0_tid1pt = t_Ranui_speednostops_not0[t_Ranui_speednostops_not0['tid'].isin(tid_ptcount0)]
-t_Ranui_speednostops_not0_tid1pt # they have a speed and distance
-# might just remove those trajectories before calcualting speed and distance
-
-
-
-
+#%% look at speeds of interests for synthetic trajectories
 #%% trajectoires with valid speeds
+print(len(t_Ranui_speednostops))
+t_Ranui_speednostops_o5 = t_Ranui_speednostops[t_Ranui_speednostops['speed_kmh_manual'] >5].copy() # 5 for walking
+print(len(t_Ranui_speednostops_o5))
 
-t_Ranui_speednostops_not0_m1pt = t_Ranui_speednostops_not0[t_Ranui_speednostops_not0['distance'] != 0].copy()
-t_Ranui_speednostops_not0_m1pt  #55436 rows
+t_Ranui_speednostops_o5  
 
-#%% look at one tid
-t_Ranui_speednostops_not0_m1pt['tid'].unique() # 1128
+
+
+#%% only look at map matched trajectory points
+
+#%% link speed data from trajectory points to the roadnetwork
