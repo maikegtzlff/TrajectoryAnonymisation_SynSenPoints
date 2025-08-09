@@ -735,25 +735,6 @@ shortest_path_sample.explore(tiles = 'CartoDB positron', column = 'osmid', categ
 
 ########################################################################################
 
-#%% load auckland roadnetwork with speed limit attributes
-akl_speedlimits = gpd.read_file('D:/paper2/Data/extraData/akl_speedlimits/Speed_Limits.geojson')
-print(akl_speedlimits.crs)
-
-suburbs = gpd.read_file('D:/paper2/Data/extraData/suburbs/nz-suburbs-and-localities.shp')
-suburbs = suburbs[suburbs['name']=='Ranui']
-print(suburbs.crs) # 2193
-suburbs.explore() 
-
-#%% clip to Ranui
-akl_speedlimits.to_crs(2193, inplace=True)
-print(akl_speedlimits.crs)
-
-akl_speedlimits = gpd.clip(akl_speedlimits, suburbs)
-akl_speedlimits.explore() # only main roads
-
-
-
-
 
 #%% add speed to raw trajectories
 # load 'raw' trajectories (not map matched) and clip to Ranui
@@ -852,5 +833,45 @@ t_Ranui_speednostops_o5
 
 
 #%% only look at map matched trajectory points
+# load map-matched points
+
+# only look at points with valid geometry
+
+# only keep the point_id and match_geometry column 
+
+# merge the speed info to the map matched gdf
+
+
+
+
+
+
+
 
 #%% link speed data from trajectory points to the roadnetwork
+#%% load auckland roadnetwork with speed limit attributes
+akl_speedlimits = gpd.read_file('D:/paper2/Data/extraData/akl_speedlimits/Speed_Limits.geojson')
+print(akl_speedlimits.crs)
+
+suburbs = gpd.read_file('D:/paper2/Data/extraData/suburbs/nz-suburbs-and-localities.shp')
+suburbs = suburbs[suburbs['name']=='Ranui']
+print(suburbs.crs) # 2193
+
+# clip to Ranui
+akl_speedlimits.to_crs(2193, inplace=True)
+print(akl_speedlimits.crs)
+
+akl_speedlimits = gpd.clip(akl_speedlimits, suburbs)
+akl_speedlimits.explore() # only main roads?
+
+#%% aim: get road segmemnt id for each point
+
+# --> one row per point, each point has a road segment id assigned
+# this allows to calculate the median speed on a road segment
+# either by user or based on all users
+# big question: should the median speed be calculated based on any speed present on the road
+# or based on the speed between the first and the last point on a road segment
+
+
+#%% how best to add all speed info to the road segments?
+#  List or dictionary with points and their speeds on road segment. On top of median/mean/avergae speed per segment ??
