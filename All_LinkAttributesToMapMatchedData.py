@@ -820,26 +820,228 @@ t_Ranui_speednostops.head(10)
 
 
 
+#%% export data
+t_Ranui_speednostops.to_parquet("//tsclient/R/Paper2_LinkingTrajectories/Data/output/Ranui/t_ranui_speed/t_Ranui_cloaked_speed.parquet")
+#t_Ranui_speednostops = t_Ranui_speednostops.drop(columns=["timedelta"])
+#t_Ranui_speednostops.to_file("D:/paper2/Data/Output/Ranui_cloaked_2sig100150/Ranui_speed/t_Ranui_cloaked_speed.geojson", driver="GeoJSON")
 
+
+#%% load data again
+import geopandas as gpd
+
+t_Ranui_speednostops = gpd.read_parquet("//tsclient/R/Paper2_LinkingTrajectories/Data/output/Ranui/t_ranui_speed/t_Ranui_cloaked_speed.parquet")
+print(t_Ranui_speednostops.crs) 
+t_Ranui_speednostops.head()
+
+
+
+#%% add a note on the previous point id, the one that the speed is calculated for
+t_Ranui_speednostops["prev_point_id"] = (
+    t_Ranui_speednostops
+    .groupby("tid")["point_id"]
+    .shift(1)
+    .fillna("first point")
+)
+
+t_Ranui_speednostops
+
+#%% add a speed_id
+t_Ranui_speednostops['speed_id'] = (
+    t_Ranui_speednostops['prev_point_id'].astype(str) + "_" + t_Ranui_speednostops['point_id'].astype(str)
+)
+t_Ranui_speednostops
 
 #%% look at speeds of interests for synthetic trajectories
-#%% trajectoires with valid speeds
-print(len(t_Ranui_speednostops))
-t_Ranui_speednostops_o5 = t_Ranui_speednostops[t_Ranui_speednostops['speed_kmh_manual'] >5].copy() # 5 for walking
-print(len(t_Ranui_speednostops_o5))
-
-t_Ranui_speednostops_o5  
-
-
-
 #%% only look at map matched trajectory points
 # load map-matched points
+gdf_orig_mapmatched = gpd.read_parquet("//tsclient/R/Paper2_LinkingTrajectories/Data/debugging/Ranui_attributes_all_mapmatched_final.parquet")
 
-# only look at points with valid geometry
-
+#%% only look at points with valid geometry and 
 # only keep the point_id and match_geometry column 
+print(len(gdf_orig_mapmatched)) # 162677
+gdf_orig_mapmatched = gdf_orig_mapmatched[['point_id', 'final_match_geometry']].dropna(subset=['final_match_geometry'])
+print(len(gdf_orig_mapmatched)) # 151104
+# 11,573 (7.1%) were were not map matched
+gdf_orig_mapmatched
 
-# merge the speed info to the map matched gdf
+
+#%% merge the speed info to the map matched gdf
+print(len(gdf_orig_mapmatched)) # 15,1104
+print(len(t_Ranui_speednostops)) # 58,990
+t_Ranui_speednostops_matched = gdf_orig_mapmatched.merge(t_Ranui_speednostops, on='point_id', how='inner')
+print(len(t_Ranui_speednostops_matched)) # 54,412
+print('points not map matched: ', len(t_Ranui_speednostops)-len(t_Ranui_speednostops_matched)) # 4,578
+
+
+#%% trajectoires with valid speeds
+print(len(t_Ranui_speednostops_matched)) # 54,412
+t_Ranui_speednostops_matched_o5 = t_Ranui_speednostops_matched[t_Ranui_speednostops_matched['speed_kmh'] >5].copy() # 5 for walking
+print(len(t_Ranui_speednostops_matched_o5)) # 33,227 
+
+t_Ranui_speednostops_matched_o5  
+
+#%% are all prev points in this df? i.e. where the speed is caluclated to 
+#prev_point_id_l = t_Ranui_speednostops_matched_o5['prev_point_id'].unique()
+#t_Ranui_speednostops_matched_o5['point_id'].isin(prev_point_id_l).sum() == len(prev_point_id_l) 
+
+# false, not all in column - i.e., speed to prevoiurs point of previous point is under 5,
+# but we want the geometry of that point, not the speed
+#%%
+#point_id_vspeed = set(t_Ranui_speednostops_matched_o5['point_id'].unique())
+#missing = [v for v in prev_point_id_l if v not in point_id_vspeed]
+#print(len(missing)) # 11365
+
+#%%
+#missing_df = t_Ranui_speednostops_matched[t_Ranui_speednostops_matched['point_id'].isin(missing)][['point_id', 'final_match_geometry', 'speed_kmh']].copy()
+#print(len(missing_df)) #10458, i.e., not all points were map matched 
+#missing_df
+
+#%% add missing points to df
+#missing_df = missing_df.rename(columns={
+#    'point_id': 'missing_prev_point_id',
+#    'final_match_geometry': 'prev_point_id_geometry',
+#    'speed_kmh': 'missing_speed_kmh'
+#})
+#missing_df
+
+#%% don't think all of this was needed. just add the geometry of the prev_point_id
+t_Ranui_speednostops_matched_o5.head()
+#%% only add geometries that are map matched, if nan remove point
+t_Ranui_speednostops_matched.head() # only interested in point_id and final_match_geometry
+t_Ranui_speednostops_matched_prev_points = t_Ranui_speednostops_matched[['point_id', 'final_match_geometry']].rename(columns={'final_match_geometry': 'prev_point_matchedgeom'}).copy()
+t_Ranui_speednostops_matched_prev_points = gpd.GeoDataFrame(
+    t_Ranui_speednostops_matched_prev_points,
+    geometry='prev_point_matchedgeom',
+    crs=2193
+)
+t_Ranui_speednostops_matched_prev_points.geometry
+#%% add info on prev point geometry to df
+print(len(t_Ranui_speednostops_matched_o5))
+merged_df = t_Ranui_speednostops_matched_o5.merge(t_Ranui_speednostops_matched_prev_points, on='point_id', how='left')
+print(len(merged_df))
+merged_df
+
+#%% must have duplicate point_ids because merge added 4 rowa
+duplicates = t_Ranui_speednostops_matched_o5['point_id'].duplicated(keep=False)
+d = t_Ranui_speednostops_matched_o5[duplicates].sort_values('point_id')
+print(d.point_id.unique())
+#['3d461f850b9b0b6e2af0124803217a74e9ad6b99_1580973100'
+# '3d461f850b9b0b6e2af0124803217a74e9ad6b99_1601447097'] 
+# each have the same unix timetsamp and the same lat lng coordinates
+d
+#%% drop duplicates before mereg
+t_Ranui_speednostops_matched_o5 = t_Ranui_speednostops_matched_o5.drop_duplicates(subset='point_id')
+t_Ranui_speednostops_matched_prev_points = t_Ranui_speednostops_matched_prev_points.drop_duplicates(subset='point_id', keep='first')
+
+# add info on prev point geometry to df
+print(len(t_Ranui_speednostops_matched_o5))
+t_Ranui_speednostops_matched_o5_inclprev = t_Ranui_speednostops_matched_o5.merge(t_Ranui_speednostops_matched_prev_points, on='point_id', how='left')
+print(len(t_Ranui_speednostops_matched_o5_inclprev))
+t_Ranui_speednostops_matched_o5_inclprev
+
+#%% prevpoint must have geometry
+print(t_Ranui_speednostops_matched_o5_inclprev.prev_point_matchedgeom.isna().any()) # false, i.e. all have a geometry
+print(t_Ranui_speednostops_matched_o5_inclprev.final_match_geometry.isna().any())
+# would make sense to calculate the shortest path between these points to make sure the line aligns with the road network?
+# could be problematic if the two points are two close to each other, i.e, samse osmid node 
+
+from shapely.geometry import LineString
+
+t_Ranui_speednostops_matched_o5_inclprev['line_geom'] = t_Ranui_speednostops_matched_o5_inclprev.apply(
+    lambda row: LineString([row['prev_point_matchedgeom'], row['final_match_geometry']]),
+    axis=1
+)
+
+t_Ranui_speed_lines = gpd.GeoDataFrame(t_Ranui_speednostops_matched_o5_inclprev, geometry='line_geom', crs=t_Ranui_speednostops_matched_o5_inclprev.crs)
+t_Ranui_speed_lines.head()
+#%% adding lines did not work
+print(t_Ranui_speed_lines.geometry.isna().any()) # False
+print(t_Ranui_speed_lines.geometry.is_valid.all())  # False, should be true
+
+
+#%% try shortest path instead
+# add a OriginDestination column
+# these are all destination points, the speed is calculated to the origin, aka the prev point
+t_Ranui_speednostops_matched_o5_inclprev['OriginDestination'] = 'destination'
+print(t_Ranui_speednostops_matched_o5_inclprev.crs)
+t_Ranui_speednostops_matched_o5_inclprev.head()
+#%% need two seperate rows per speed_id for shortest_path function to work,
+# one df per speed_id, all dfs stored in a list to loop over
+# split df, then concat, must rename columns
+t_Ranui_speednostops_matched_o5_inclprev_origin = t_Ranui_speednostops_matched_o5_inclprev[['prev_point_id', 'speed_id', 'prev_point_matchedgeom', 'OriginDestination']].copy()
+t_Ranui_speednostops_matched_o5_inclprev_origin['OriginDestination'] = 'origin'
+t_Ranui_speednostops_matched_o5_inclprev_origin.rename(columns={
+    'prev_point_id': 'point_id',
+    'prev_point_matchedgeom': 'final_match_geometry',
+}, inplace=True)
+
+t_Ranui_speednostops_matched_o5_inclprev_origin.set_geometry('final_match_geometry', inplace=True)
+print(t_Ranui_speednostops_matched_o5_inclprev_origin.crs)
+t_Ranui_speednostops_matched_o5_inclprev_origin = t_Ranui_speednostops_matched_o5_inclprev_origin.set_crs(epsg=4326, allow_override=True)
+print(t_Ranui_speednostops_matched_o5_inclprev_origin.crs)
+t_Ranui_speednostops_matched_o5_inclprev_origin = t_Ranui_speednostops_matched_o5_inclprev_origin.to_crs(epsg=2193)
+print(t_Ranui_speednostops_matched_o5_inclprev_origin.crs)
+t_Ranui_speednostops_matched_o5_inclprev_origin.head() # better!
+
+#%% add back to df
+import pandas as pd
+print(t_Ranui_speednostops_matched_o5_inclprev.crs)
+t_Ranui_speednostops_matched_o5_inclprev = t_Ranui_speednostops_matched_o5_inclprev.to_crs(epsg=2193)
+print(t_Ranui_speednostops_matched_o5_inclprev.crs)
+
+print(t_Ranui_speednostops_matched_o5_inclprev_origin.crs)
+
+Ranui_speed_od = pd.concat([t_Ranui_speednostops_matched_o5_inclprev, t_Ranui_speednostops_matched_o5_inclprev_origin], ignore_index=True)
+print(Ranui_speed_od.geometry)
+print(Ranui_speed_od.crs)
+Ranui_speed_od
+
+
+#%% fix geomerty for shortest path
+# List all geometry columns
+geom_cols = [col for col in Ranui_speed_od.columns if Ranui_speed_od[col].dtype.name == 'geometry']
+
+# Drop all geometry columns except 'final_match_geometry'
+cols_to_drop = [col for col in geom_cols if col != 'final_match_geometry' and col in Ranui_speed_od.columns]
+Ranui_speed_od = Ranui_speed_od.drop(columns=cols_to_drop)
+
+# Set 'final_match_geometry' as the active geometry
+Ranui_speed_od = Ranui_speed_od.rename(columns={'final_match_geometry': 'geometry'})
+Ranui_speed_od = Ranui_speed_od.set_geometry('geometry')
+
+#%% try 4326 for shortest path instead
+Ranui_speed_od = Ranui_speed_od.to_crs(epsg=4326)
+Ranui_speed_od.head()
+
+#%%
+Ranui_speed_od_l = [group for _, group in Ranui_speed_od.groupby('speed_id')]
+Ranui_speed_od_l[0] 
+
+#%% calculate shortest path between traj points of speed
+os.chdir('D:/')
+import p2_syn_functions as syn
+
+routes = syn.shortest_path(Ranui_speed_od_l[0])
+routes.head()
+
+#%%
+routes_list = []
+fail_same_od_list =[]
+
+for i, df in enumerate(Ranui_speed_od_l):
+    print(f"Processing DataFrame {i+1}/{len(Ranui_speed_od_l)}")
+    speed_id = df.speed_id.unique()[0]
+    route = syn.shortest_path(df)
+    if route.empty:
+        fail_same_od_list =[speed_id]
+    else:
+        routes_list.append(route)
+    
+
+
+
+
+
 
 
 
