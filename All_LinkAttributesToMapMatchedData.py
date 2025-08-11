@@ -1366,12 +1366,12 @@ def shortest_path_speed(od_df, network = 'drive', local_crs = 2193):
     shortest_route['lat_closest_origin_node'] = nodes.loc[[closest_origin_node]]['lat'].unique()[0]
     # want geometry in 4326
     nodes = nodes.to_crs(4326)
-    shortest_route['geom4326_closest_origin_node'] = nodes.loc[[closest_origin_node]]['geometry'].unique()[0]
+    #shortest_route['geom4326_closest_origin_node'] = nodes.loc[[closest_origin_node]]['geometry'].unique()[0]
     
     shortest_route['osmid_closest_destination_node'] = closest_destination_node
     shortest_route['lon_closest_destination_node'] = nodes.loc[[closest_destination_node]]['lon'].unique()[0]
     shortest_route['lat_closest_destination_node'] = nodes.loc[[closest_destination_node]]['lat'].unique()[0]
-    shortest_route['geom4326_closest_destination_node'] = nodes.loc[[closest_destination_node]]['geometry'].unique()[0]
+    #shortest_route['geom4326_closest_destination_node'] = nodes.loc[[closest_destination_node]]['geometry'].unique()[0]
     
     return(shortest_route, edge_gdf) 
 
@@ -1395,6 +1395,55 @@ route_1
 route_1.plot()
 #%%
 edges_1
+
+#%% try writing to parquet
+route_1.to_parquet("D:/paper2/Data/Output/Ranui_cloaked_2sig100150/Ranui_speed/ranui_speed_shortestpath/routes/filename.parquet")
+
+# prepping edge for export to parquet
+edges_1['osmid'] = edges_1['osmid'].apply(
+    lambda x: '_'.join(map(str, x)) if isinstance(x, list) else str(x)
+)
+print(edges_1['osmid'].apply(type).value_counts())
+
+edges_1.to_parquet("D:/paper2/Data/Output/Ranui_cloaked_2sig100150/Ranui_speed/ranui_speed_shortestpath/edges/filename.parquet")
+
+edges_1['osmid'].unique()
+#%% run fo all points
+t_Ranui_speednostops_od_o5_final_wgs = t_Ranui_speednostops_od_o5_final.to_crs(epsg=4326)
+t_Ranui_speednostops_od_o5_final_wgs = t_Ranui_speednostops_od_o5_final_wgs.rename(columns={"OriginDestination": "origin_destination", "speed_id": "odid"})
+# split df into list of dfs by speed id
+t_Ranui_speednostops_od_o5_final_wgs_l = [group_df for _, group_df in t_Ranui_speednostops_od_o5_final_wgs.groupby('odid')]
+
+
+
+
+#%% actuall run the shortest path 
+
+routes_list = []
+edges_list = []
+
+fail_same_od_list =[]
+
+for i, df in enumerate(t_Ranui_speednostops_od_o5_final_wgs_l):
+    print(f"Processing DataFrame {i+1}/{len(t_Ranui_speednostops_od_o5_final_wgs_l)}")
+    speed_id = df.odid.unique()[0]
+    
+    route, edge = shortest_path_speed(df)
+
+    if route.empty:
+        fail_same_od_list =[speed_id]
+    else:
+        # write to parquet - will take time but needed as a backup
+        route_1.to_parquet(f"D:/paper2/Data/Output/Ranui_cloaked_2sig100150/Ranui_speed/ranui_speed_shortestpath/routes/Ranui_speedo5_routes_{speed_id}.parquet")
+
+        # prepping edge for export to parquet
+        edges_1['osmid'] = edges_1['osmid'].apply(
+            lambda x: '_'.join(map(str, x)) if isinstance(x, list) else str(x)
+        )
+        edges_1.to_parquet(f"D:/paper2/Data/Output/Ranui_cloaked_2sig100150/Ranui_speed/ranui_speed_shortestpath/edges/Ranui_speedo5_edges_{speed_id}.parquet")
+
+        routes_list.append(route)
+        edges_list.append(edge)
 
 
 
