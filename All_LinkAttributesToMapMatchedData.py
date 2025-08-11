@@ -1428,22 +1428,26 @@ for i, df in enumerate(t_Ranui_speednostops_od_o5_final_wgs_l):
     print(f"Processing DataFrame {i+1}/{len(t_Ranui_speednostops_od_o5_final_wgs_l)}")
     speed_id = df.odid.unique()[0]
     
-    route, edge = shortest_path_speed(df)
+    result = shortest_path_speed(df)
+    
+    if result is None:
+        print(f"Skipped speed_id {speed_id} due to same origin and destination.")
+        fail_same_od_list.append(speed_id)
+        continue  # skip to next iteration
+    
+    route, edge = result
 
-    if route.empty:
-        fail_same_od_list =[speed_id]
-    else:
-        # write to parquet - will take time but needed as a backup
-        route_1.to_parquet(f"D:/paper2/Data/Output/Ranui_cloaked_2sig100150/Ranui_speed/ranui_speed_shortestpath/routes/Ranui_speedo5_routes_{speed_id}.parquet")
+    # write to parquet - will take time but needed as a backup
+    route.to_parquet(f"D:/paper2/Data/Output/Ranui_cloaked_2sig100150/Ranui_speed/ranui_speed_shortestpath/routes/Ranui_speedo5_routes_{speed_id}.parquet")
 
-        # prepping edge for export to parquet
-        edges_1['osmid'] = edges_1['osmid'].apply(
+    # prepping edge for export to parquet
+    edge['osmid'] = edge['osmid'].apply(
             lambda x: '_'.join(map(str, x)) if isinstance(x, list) else str(x)
         )
-        edges_1.to_parquet(f"D:/paper2/Data/Output/Ranui_cloaked_2sig100150/Ranui_speed/ranui_speed_shortestpath/edges/Ranui_speedo5_edges_{speed_id}.parquet")
+    edge.to_parquet(f"D:/paper2/Data/Output/Ranui_cloaked_2sig100150/Ranui_speed/ranui_speed_shortestpath/edges/Ranui_speedo5_edges_{speed_id}.parquet")
 
-        routes_list.append(route)
-        edges_list.append(edge)
+    routes_list.append(route)
+    edges_list.append(edge)
 
 
 
