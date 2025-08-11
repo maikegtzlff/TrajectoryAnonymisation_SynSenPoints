@@ -939,24 +939,6 @@ t_Ranui_speednostops_matched_o5_inclprev = t_Ranui_speednostops_matched_o5.merge
 print(len(t_Ranui_speednostops_matched_o5_inclprev))
 t_Ranui_speednostops_matched_o5_inclprev
 
-#%% prevpoint must have geometry
-print(t_Ranui_speednostops_matched_o5_inclprev.prev_point_matchedgeom.isna().any()) # false, i.e. all have a geometry
-print(t_Ranui_speednostops_matched_o5_inclprev.final_match_geometry.isna().any())
-# would make sense to calculate the shortest path between these points to make sure the line aligns with the road network?
-# could be problematic if the two points are two close to each other, i.e, samse osmid node 
-
-from shapely.geometry import LineString
-
-t_Ranui_speednostops_matched_o5_inclprev['line_geom'] = t_Ranui_speednostops_matched_o5_inclprev.apply(
-    lambda row: LineString([row['prev_point_matchedgeom'], row['final_match_geometry']]),
-    axis=1
-)
-
-t_Ranui_speed_lines = gpd.GeoDataFrame(t_Ranui_speednostops_matched_o5_inclprev, geometry='line_geom', crs=t_Ranui_speednostops_matched_o5_inclprev.crs)
-t_Ranui_speed_lines.head()
-#%% adding lines did not work
-print(t_Ranui_speed_lines.geometry.isna().any()) # False
-print(t_Ranui_speed_lines.geometry.is_valid.all())  # False, should be true
 
 
 #%% try shortest path instead
@@ -1013,69 +995,6 @@ Ranui_speed_od = Ranui_speed_od.set_geometry('geometry')
 Ranui_speed_od = Ranui_speed_od.to_crs(epsg=4326)
 Ranui_speed_od.head()
 
-#%%
-Ranui_speed_od_l = [group for _, group in Ranui_speed_od.groupby('speed_id')]
-Ranui_speed_od_l[0] 
-
-#%% calculate shortest path between traj points of speed
-os.chdir('D:/')
-import p2_syn_functions as syn
-
-routes = syn.shortest_path(Ranui_speed_od_l[0])
-routes.head()
-
-#%%
-routes_list = []
-fail_same_od_list =[]
-
-for i, df in enumerate(Ranui_speed_od_l):
-    print(f"Processing DataFrame {i+1}/{len(Ranui_speed_od_l)}")
-    speed_id = df.speed_id.unique()[0]
-    route = syn.shortest_path(df)
-    if route.empty:
-        fail_same_od_list =[speed_id]
-    else:
-        routes_list.append(route)
-    
-# stopped at Processing DataFrame 17590/33225 --> none had a shortest path
-
-#%% try running geometry line again? now that crs is fixed?!!
-import geopandas as gpd
-from shapely.geometry import LineString
-
-line = LineString(Ranui_speed_od_l[0].geometry.tolist())
-line_gdf = gpd.GeoDataFrame(geometry=[line], crs=Ranui_speed_od_l[0].crs)
-line_gdf = line_gdf.to_crs(2193)
-line_gdf["length_m"] = line_gdf.length
-print(line_gdf) #0m length
-
-#
-line_gdf.plot() # cant' see line. might be too short
-
-#%%
-Ranui_speed_od_l[0] # 0m length because the two input geometries are the same
-
-#%% check geometries of 'orgin destintaion'
-results = []
-
-for idx, df in enumerate(Ranui_speed_od_l, start=1):
-    if len(df) != 2:
-        results.append((idx, False, "Not two rows"))
-        continue
-
-    same_geom = df.geometry.iloc[0].equals(df.geometry.iloc[1])
-    results.append((idx, same_geom, None))
-
-for df_idx, same, note in results:
-    if same:
-        print(f"✅ DataFrame {df_idx}: both geometries are identical.")
-    else:
-        if note:
-            print(f"⚠ DataFrame {df_idx}: {note}")
-        else:
-            print(f"❌ DataFrame {df_idx}: geometries are different.")
-
-# all geometries are identical, i.e., something went wrong when assigning the geometry of the previous point!
 
 
 #%% prev point assignment worked
@@ -1219,6 +1138,10 @@ t_Ranui_speednostops_od_o5_destination.head()
 t_Ranui_speednostops_od_o5_final = pd.concat([t_Ranui_speednostops_od_o5_origin, t_Ranui_speednostops_od_o5_destination], ignore_index=True)
 t_Ranui_speednostops_od_o5_final = t_Ranui_speednostops_od_o5_final.sort_values(by='speed_id').reset_index(drop=True)
 t_Ranui_speednostops_od_o5_final.head()
+
+#%% export for later
+t_Ranui_speednostops_od_o5_final.to_parquet("D:/paper2/Data/Output/Ranui_cloaked_2sig100150/Ranui_speed/t_Ranui_speednostops_od_o5_forShortestPath.parquet")
+
 #%% then split by speed_id and store dfs in list
 t_Ranui_speednostops_od_o5_final_l = [group_df for _, group_df in t_Ranui_speednostops_od_o5_final.groupby('speed_id')]
 t_Ranui_speednostops_od_o5_final_l[0]
@@ -1376,38 +1299,7 @@ def shortest_path_speed(od_df, network = 'drive', local_crs = 2193):
     return(shortest_route, edge_gdf) 
 
 
-#%% have input as 4326
-t_Ranui_speednostops_od_o5_final_l_0_wgs = t_Ranui_speednostops_od_o5_final_l[0].to_crs(epsg=4326)
-print(t_Ranui_speednostops_od_o5_final_l_0_wgs.crs)
 
-# must be origin_destination not OriginDestination
-# speed_id becomes odid
-
-t_Ranui_speednostops_od_o5_final_l_0_wgs = t_Ranui_speednostops_od_o5_final_l_0_wgs.rename(columns={"OriginDestination": "origin_destination", "speed_id": "odid"})
-
-
-# find shortest path
-route_1, edges_1 = shortest_path_speed(t_Ranui_speednostops_od_o5_final_l_0_wgs)
-
-#%%
-route_1
-#%%
-route_1.plot()
-#%%
-edges_1
-
-#%% try writing to parquet
-route_1.to_parquet("D:/paper2/Data/Output/Ranui_cloaked_2sig100150/Ranui_speed/ranui_speed_shortestpath/routes/filename.parquet")
-
-# prepping edge for export to parquet
-edges_1['osmid'] = edges_1['osmid'].apply(
-    lambda x: '_'.join(map(str, x)) if isinstance(x, list) else str(x)
-)
-print(edges_1['osmid'].apply(type).value_counts())
-
-edges_1.to_parquet("D:/paper2/Data/Output/Ranui_cloaked_2sig100150/Ranui_speed/ranui_speed_shortestpath/edges/filename.parquet")
-
-edges_1['osmid'].unique()
 #%% run fo all points
 t_Ranui_speednostops_od_o5_final_wgs = t_Ranui_speednostops_od_o5_final.to_crs(epsg=4326)
 t_Ranui_speednostops_od_o5_final_wgs = t_Ranui_speednostops_od_o5_final_wgs.rename(columns={"OriginDestination": "origin_destination", "speed_id": "odid"})
@@ -1452,6 +1344,20 @@ for i, df in enumerate(t_Ranui_speednostops_od_o5_final_wgs_l):
 
 
 #%% multi threaded approach
+# based on https://github.com/bryanvallejo16/shortest-path-osm/blob/main/shortest_path_osm_updated_example.ipynb
+
+import pandas as pd
+import geopandas as gpd
+from shapely.geometry import LineString, Point
+import osmnx  as ox
+import networkx as nx
+import matplotlib.pyplot as plt
+
+import warnings
+warnings.filterwarnings('ignore')
+
+
+
 import os
 import gc
 from concurrent.futures import ThreadPoolExecutor  # or ProcessPoolExecutor
@@ -1521,7 +1427,7 @@ print(f"Errors in {len(errors)} speed_ids.")
 
 
 
-# started running 16:22 on 11 Aug
+# started running 16:32 on 11 Aug
 
 
 
