@@ -1451,7 +1451,77 @@ for i, df in enumerate(t_Ranui_speednostops_od_o5_final_wgs_l):
 
 
 
+#%% multi threaded approach
+import os
+import gc
+from concurrent.futures import ThreadPoolExecutor  # or ProcessPoolExecutor
+import pandas as pd
 
+max_workers = os.cpu_count()
+
+def process_single_df(df):
+    try:
+        speed_id = df.odid.unique()[0]
+        print(f"Processing speed_id {speed_id}")
+
+        result = shortest_path_speed(df)
+        if result is None:
+            print(f"Skipped speed_id {speed_id} due to same origin and destination.")
+            return ('fail', speed_id, None, None)
+
+        route, edge = result
+
+        # Prepare edge
+        edge['osmid'] = edge['osmid'].apply(
+            lambda x: '_'.join(map(str, x)) if isinstance(x, list) else str(x)
+        )
+
+        # Write to parquet
+        route.to_parquet(f"D:/paper2/Data/Output/Ranui_cloaked_2sig100150/Ranui_speed/ranui_speed_shortestpath/routes/Ranui_speedo5_routes_{speed_id}.parquet")
+        edge.to_parquet(f"D:/paper2/Data/Output/Ranui_cloaked_2sig100150/Ranui_speed/ranui_speed_shortestpath/edges/Ranui_speedo5_edges_{speed_id}.parquet")
+
+        # Free memory
+        gc.collect()
+
+        return ('success', speed_id, route, edge)
+
+    except Exception as e:
+        print(f"Error processing speed_id {speed_id}: {e}")
+        return ('error', speed_id, None, None)
+
+
+def process_all_dfs_concurrently(df_list):
+    routes_list = []
+    edges_list = []
+    fail_same_od_list = []
+    error_list = []
+
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = [executor.submit(process_single_df, df) for df in df_list]
+
+        for future in futures:
+            status, speed_id, route, edge = future.result()
+            if status == 'success':
+                routes_list.append(route)
+                edges_list.append(edge)
+            elif status == 'fail':
+                fail_same_od_list.append(speed_id)
+            else:
+                error_list.append(speed_id)
+
+    return routes_list, edges_list, fail_same_od_list, error_list
+
+
+# Usage example:
+routes, edges, failed, errors = process_all_dfs_concurrently(t_Ranui_speednostops_od_o5_final_wgs_l)
+
+print(f"Processed {len(routes)} routes successfully.")
+print(f"Skipped {len(failed)} due to same origin/destination.")
+print(f"Errors in {len(errors)} speed_ids.")
+
+
+
+# started running 16:22 on 11 Aug
 
 
 
