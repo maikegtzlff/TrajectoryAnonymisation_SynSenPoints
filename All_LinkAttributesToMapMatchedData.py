@@ -929,7 +929,7 @@ print(d.point_id.unique())
 # '3d461f850b9b0b6e2af0124803217a74e9ad6b99_1601447097'] 
 # each have the same unix timetsamp and the same lat lng coordinates
 d
-#%% drop duplicates before mereg
+#%% drop duplicates before merge
 t_Ranui_speednostops_matched_o5 = t_Ranui_speednostops_matched_o5.drop_duplicates(subset='point_id')
 t_Ranui_speednostops_matched_prev_points = t_Ranui_speednostops_matched_prev_points.drop_duplicates(subset='point_id', keep='first')
 
@@ -1037,10 +1037,338 @@ for i, df in enumerate(Ranui_speed_od_l):
     else:
         routes_list.append(route)
     
+# stopped at Processing DataFrame 17590/33225 --> none had a shortest path
+
+#%% try running geometry line again? now that crs is fixed?!!
+import geopandas as gpd
+from shapely.geometry import LineString
+
+line = LineString(Ranui_speed_od_l[0].geometry.tolist())
+line_gdf = gpd.GeoDataFrame(geometry=[line], crs=Ranui_speed_od_l[0].crs)
+line_gdf = line_gdf.to_crs(2193)
+line_gdf["length_m"] = line_gdf.length
+print(line_gdf) #0m length
+
+#
+line_gdf.plot() # cant' see line. might be too short
+
+#%%
+Ranui_speed_od_l[0] # 0m length because the two input geometries are the same
+
+#%% check geometries of 'orgin destintaion'
+results = []
+
+for idx, df in enumerate(Ranui_speed_od_l, start=1):
+    if len(df) != 2:
+        results.append((idx, False, "Not two rows"))
+        continue
+
+    same_geom = df.geometry.iloc[0].equals(df.geometry.iloc[1])
+    results.append((idx, same_geom, None))
+
+for df_idx, same, note in results:
+    if same:
+        print(f"✅ DataFrame {df_idx}: both geometries are identical.")
+    else:
+        if note:
+            print(f"⚠ DataFrame {df_idx}: {note}")
+        else:
+            print(f"❌ DataFrame {df_idx}: geometries are different.")
+
+# all geometries are identical, i.e., something went wrong when assigning the geometry of the previous point!
+
+
+#%% prev point assignment worked
+t_Ranui_speednostops[['point_id', 'prev_point_id']]
+#%% get 'origin destination pairs' again
+# really only interested in point_id's that have a prev_point
+# and their geometry as this is the destination geometry
+print(t_Ranui_speednostops['prev_point_id'].isna().any()) 
+# False, so drop columns with 'first point
+t_Ranui_speednostops_prep = t_Ranui_speednostops[t_Ranui_speednostops["prev_point_id"] != "first point"].copy()
+# for now: only keep columns of interest
+t_Ranui_speednostops_prep = t_Ranui_speednostops_prep[['point_id', 'speed_kmh', 'geometry', 'prev_point_id']].copy()
+t_Ranui_speednostops_prep.crs
+
+#%% now get geometry of prev_point
+prev_point = t_Ranui_speednostops_prep['prev_point_id'].copy()
+prev_point.head()
+
+#%% df of geometries
+point_geom_df = t_Ranui_speednostops[['point_id', 'geometry']].copy()
+point_geom_df
+#%% merge to prev_point
+print(len(prev_point))
+prev_point_geom = pd.merge(prev_point, point_geom_df, how="left", left_on="prev_point_id", right_on="point_id")
+prev_point_geom = prev_point_geom.drop(columns=["point_id"])
+print(len(prev_point_geom)) # same length
+
+prev_point_geom.head()
+#%% rename geometry column 
+print(type(prev_point_geom)) # not a gdf anymore
+
+prev_point_geom = prev_point_geom.rename(columns={"geometry": "prev_point_geometry"})
+prev_point_geom = gpd.GeoDataFrame(prev_point_geom, geometry="prev_point_geometry", crs=2193)
+
+print(prev_point_geom.crs)
+print(prev_point_geom.geometry)
+
+print(t_Ranui_speednostops_prep.crs)
+print(t_Ranui_speednostops_prep.geometry)
+
+t_Ranui_speednostops_prep = t_Ranui_speednostops_prep.set_crs(2193, allow_override=True)
+print(t_Ranui_speednostops_prep.crs)
+
+
+#%% add geom back to df
+t_Ranui_speednostops_od = pd.merge(t_Ranui_speednostops_prep, prev_point_geom, how="left", on="prev_point_id")
+t_Ranui_speednostops_od.head()
+#%% check geometries
+t_Ranui_speednostops_od['geoms_equal'] = t_Ranui_speednostops_od.apply(lambda row: row['geometry'].equals(row['prev_point_geometry']), axis=1)
+# also check point_id
+t_Ranui_speednostops_od['id_equal'] = t_Ranui_speednostops_od['point_id'] == t_Ranui_speednostops_od['prev_point_id']
+
+t_Ranui_speednostops_od.head(10)
+
+#%% not all, but some geoms are equal
+t_Ranui_speednostops_od['geoms_equal'].value_counts()
+# 2,380 have the same origin destination point
+# 55,436 do not
+
+#%% need info on speed! to filter out speeds under 5kmh
+t_Ranui_speednostops_od_o5 = t_Ranui_speednostops_od[t_Ranui_speednostops_od['speed_kmh']>=5].copy()
+print(t_Ranui_speednostops_od_o5['geoms_equal'].value_counts()) # now all are false, i.e. we should get a valid distance between the points
+t_Ranui_speednostops_od_o5.head()
+
+#%% add lines connecting od
+from shapely.geometry import LineString
+
+t_Ranui_speednostops_od_o5['speed_line'] = t_Ranui_speednostops_od_o5.apply(lambda row: LineString([row['geometry'], row['prev_point_geometry']]), axis=1)
+
+t_Ranui_speednostops_od_o5['speed_line_m'] = t_Ranui_speednostops_od_o5['speed_line'].length
+t_Ranui_speednostops_od_o5 = t_Ranui_speednostops_od_o5.set_geometry('speed_line')
+print(t_Ranui_speednostops_od_o5.crs)
+
+t_Ranui_speednostops_od_o5.head() # lines are not 0 anymore
+
+#%% 
+t_Ranui_speednostops_od_o5.head().plot() # and they do show up
+
+#%%
+t_Ranui_speednostops_od_o5 = t_Ranui_speednostops_od_o5.set_crs(2193, allow_override=True)
+print(t_Ranui_speednostops_od_o5.crs)
+
+#%%
+t_Ranui_speednostops_od_o5_gpkg = t_Ranui_speednostops_od_o5.drop(columns=["geometry", "prev_point_geometry"])
+print(t_Ranui_speednostops_od_o5_gpkg.geometry)
+print(t_Ranui_speednostops_od_o5_gpkg.crs)
+t_Ranui_speednostops_od_o5_gpkg.to_file("D:/paper2/Data/Output/Ranui_cloaked_2sig100150/Ranui_speed/ranui_speed_lines/t_Ranui_speednostops_od_o5_lines.gpkg", driver="GPKG")
+
+#%% now that geometries are fixed, try shortest path again. because lines are not aligned with roads.
+# also is there speed attached to the lines?
+t_Ranui_speednostops_od_o5.head() # yes, have speed info. but didn't keep speed id 
+#%% might be easier to just add a new speed_id
+t_Ranui_speednostops_od_o5['speed_id'] = t_Ranui_speednostops_od_o5['point_id'] + '_to_' + t_Ranui_speednostops_od_o5['prev_point_id']
+t_Ranui_speednostops_od_o5.head()
+
+#%% shortest routes requires a df with two rows, one for origin, one destination 
+t_Ranui_speednostops_od_o5_origin = t_Ranui_speednostops_od_o5.copy()
+
+print(t_Ranui_speednostops_od_o5_origin.crs)
+print(t_Ranui_speednostops_od_o5_origin.geometry)
+
+# update geometry
+t_Ranui_speednostops_od_o5_origin = t_Ranui_speednostops_od_o5_origin.set_geometry("geometry")
+print(t_Ranui_speednostops_od_o5_origin.crs)
+print(t_Ranui_speednostops_od_o5_origin.geometry)
+
+# clean df
+t_Ranui_speednostops_od_o5_origin = t_Ranui_speednostops_od_o5_origin.drop(columns=["prev_point_id", "prev_point_geometry", "geoms_equal", "id_equal", "speed_line", "speed_line_m"])
+# add OriginDestination column - point aka origin of speed calc
+t_Ranui_speednostops_od_o5_origin['OriginDestination'] = 'origin'
+
+t_Ranui_speednostops_od_o5_origin.head()
 
 
 
+#%%
+t_Ranui_speednostops_od_o5_destination = t_Ranui_speednostops_od_o5.copy()
+print(t_Ranui_speednostops_od_o5_destination.columns)
 
+t_Ranui_speednostops_od_o5_destination = t_Ranui_speednostops_od_o5_destination.drop(columns=["point_id", "geometry", "geoms_equal", "id_equal", "speed_line", "speed_line_m"])
+
+t_Ranui_speednostops_od_o5_destination = t_Ranui_speednostops_od_o5_destination.rename(columns={"prev_point_geometry": "geometry"})
+t_Ranui_speednostops_od_o5_destination = t_Ranui_speednostops_od_o5_destination.set_geometry("geometry")
+print(t_Ranui_speednostops_od_o5_destination.crs)
+print(t_Ranui_speednostops_od_o5_destination.geometry)
+
+#%% now i have two df, one with the geometry of the destination and one of the origin geometry
+# prep destination df for concat
+# add OriginDestination column - prev point aka destination of speed calc
+t_Ranui_speednostops_od_o5_destination['OriginDestination'] = 'destination'
+# unify column names
+t_Ranui_speednostops_od_o5_destination = t_Ranui_speednostops_od_o5_destination.rename(columns={"prev_point_id": "point_id"})
+
+t_Ranui_speednostops_od_o5_destination.head()
+
+
+#%% combine the dfs again - concat
+t_Ranui_speednostops_od_o5_final = pd.concat([t_Ranui_speednostops_od_o5_origin, t_Ranui_speednostops_od_o5_destination], ignore_index=True)
+t_Ranui_speednostops_od_o5_final = t_Ranui_speednostops_od_o5_final.sort_values(by='speed_id').reset_index(drop=True)
+t_Ranui_speednostops_od_o5_final.head()
+#%% then split by speed_id and store dfs in list
+t_Ranui_speednostops_od_o5_final_l = [group_df for _, group_df in t_Ranui_speednostops_od_o5_final.groupby('speed_id')]
+t_Ranui_speednostops_od_o5_final_l[0]
+
+#%% shortest path should return a road segment with speed attribute 
+# look at function to ensure speed_id / speed_kmh column are maintained
+
+# use shortest_path function from this py file as it inclused edge data
+#%% update function for this scenario
+def shortest_path_speed(od_df, network = 'drive', local_crs = 2193):
+    '''
+    origin and destination <geodataframe> crs 4326 (crs gets updated), --> one row for origin, one for destination, one df per origin destination pair
+    network <str> drive, bike, walk
+    return shortest path <GeoDataFrame>
+    '''
+    
+    convex = od_df.unary_union.convex_hull
+    graph_extent = convex.buffer(0.02)
+    
+    # fetching graph
+    graph = ox.graph_from_polygon(graph_extent, network_type= network)
+    # Reproject the graph
+    # graph_proj = ox.project_graph(graph) # estimates projected crs, why not set it to 2193 instead
+    graph_proj = ox.project_graph(graph, to_crs=local_crs)
+    
+    # Get the GeoDataFrame
+    edges = ox.graph_to_gdfs(graph_proj, nodes=False)
+    
+    # Get CRS info UTM
+    #local_crs = edges.crs
+    
+    # sepearte origin destination pair into their own df
+    origin = od_df[od_df['origin_destination'] == 'origin']
+    destination = od_df[od_df['origin_destination'] == 'destination']
+    # store odid info
+    odid = od_df['odid'].unique()[0]
+    #uid_bckup = origin['uid'].unique()[0]
+    #tid_bckup = origin['tid'].unique()[0]
+    #print(f'processing {odid}')
+    
+    
+    # Reproject all data
+    origin_proj = origin.to_crs(crs=local_crs)
+    destination_proj = destination.to_crs(crs=local_crs)
+
+    # after creating destination_proj
+    if destination_proj.empty or destination_proj.geometry.is_empty.any() or destination_proj.geometry.isna().any():
+        print("Warning: Destination GeoDataFrame has empty or missing geometries!")
+        print(destination_proj)
+        return None  # skip this OD pair
+    if destination_proj.geometry.x.isna().any() or destination_proj.geometry.y.isna().any():
+        print("Warning: Destination geometry contains NaNs in x or y coordinates!")
+        return None
+
+    
+
+    
+    
+    # nodes from the graph
+    nodes = ox.graph_to_gdfs(graph_proj, edges=False)
+    # get nearest nodes
+    closest_origin_node = ox.nearest_nodes(G=graph_proj, X=origin_proj.geometry.x, Y=origin_proj.geometry.y)[0]
+    closest_destination_node = ox.nearest_nodes(G=graph_proj, X=destination_proj.geometry.x, Y=destination_proj.geometry.y)[0]
+    # find shortest routes between nodes
+    # list of nodes along the shortest path
+    route = nx.shortest_path(graph_proj, source=closest_origin_node, target=closest_destination_node, weight='length')
+    # Extract the nodes of the route
+    route_nodes = nodes.loc[route] # gdf of nodes along the shortest path
+    
+    if route[0] == route[-1]:
+        print(f"Origin and destination are the same node for od pair {odid}! Skipping.")
+        return None  # for now
+
+    # extract the edges along the route for more attributes
+    edge_data = []
+    for u, v in zip(route[:-1], route[1:]):
+        edge_dict = graph_proj.get_edge_data(u, v)
+        edge = edge_dict[0] if isinstance(edge_dict, dict) else edge_dict
+
+        if 'geometry' in edge:
+            geom = edge['geometry']
+        else:
+            geom = LineString([(graph_proj.nodes[u]['x'], graph_proj.nodes[u]['y']),
+                            (graph_proj.nodes[v]['x'], graph_proj.nodes[v]['y'])])
+
+        edge_data.append({
+            #'uid' : uid_bckup,
+            #'tid' : tid_bckup,
+            'shortest_path_id_od': odid,
+            'u_start_node': u,
+            'v_end_node': v,
+            'osmid': edge.get('osmid'),
+            'name': edge.get('name'),
+            'length': edge.get('length'),
+            'maxspeed': edge.get('maxspeed'),
+            'geometry': geom
+        })
+    edge_gdf = gpd.GeoDataFrame(edge_data, geometry='geometry', crs=graph_proj.graph['crs'])
+
+    # Create a LineString out of the route
+    path = LineString(list(route_nodes.geometry.values))
+    
+    # result into  GeoDataFrame
+    shortest_route = gpd.GeoDataFrame({'geometry': [path]}, geometry='geometry', crs=route_nodes.crs)  # or 'EPSG:2193' if in meters, # FINAL SHORTEST PATH
+    
+    # add attributes of points to connect
+    #shortest_route['uid'] = origin['uid'].unique()[0]
+    #shortest_route['tid'] = origin['tid'].unique()[0]
+
+    shortest_route['shortest_path_id_od'] = odid
+    #shortest_route['origin_timestamp'] = origin['unix_timestamp'].unique()[0]
+    #shortest_route['destination_timestamp'] = destination['unix_timestamp'].unique()[0]
+
+    
+    #shortest_route['origin_match_geometry'] = origin['final_match_geometry'].unique()[0]
+    #shortest_route['destination_match_geometry'] = destination['final_match_geometry'].unique()[0]
+
+    
+    # add attributes of closest node
+    shortest_route['osmid_closest_origin_node'] = closest_origin_node
+    shortest_route['lon_closest_origin_node'] = nodes.loc[[closest_origin_node]]['lon'].unique()[0]
+    shortest_route['lat_closest_origin_node'] = nodes.loc[[closest_origin_node]]['lat'].unique()[0]
+    # want geometry in 4326
+    nodes = nodes.to_crs(4326)
+    shortest_route['geom4326_closest_origin_node'] = nodes.loc[[closest_origin_node]]['geometry'].unique()[0]
+    
+    shortest_route['osmid_closest_destination_node'] = closest_destination_node
+    shortest_route['lon_closest_destination_node'] = nodes.loc[[closest_destination_node]]['lon'].unique()[0]
+    shortest_route['lat_closest_destination_node'] = nodes.loc[[closest_destination_node]]['lat'].unique()[0]
+    shortest_route['geom4326_closest_destination_node'] = nodes.loc[[closest_destination_node]]['geometry'].unique()[0]
+    
+    return(shortest_route, edge_gdf) 
+
+
+#%% have input as 4326
+t_Ranui_speednostops_od_o5_final_l_0_wgs = t_Ranui_speednostops_od_o5_final_l[0].to_crs(epsg=4326)
+print(t_Ranui_speednostops_od_o5_final_l_0_wgs.crs)
+
+# must be origin_destination not OriginDestination
+# speed_id becomes odid
+
+t_Ranui_speednostops_od_o5_final_l_0_wgs = t_Ranui_speednostops_od_o5_final_l_0_wgs.rename(columns={"OriginDestination": "origin_destination", "speed_id": "odid"})
+
+
+# find shortest path
+route_1, edges_1 = shortest_path_speed(t_Ranui_speednostops_od_o5_final_l_0_wgs)
+
+#%%
+route_1
+#%%
+route_1.plot()
+#%%
+edges_1
 
 
 
