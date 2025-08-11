@@ -1087,7 +1087,9 @@ print(t_Ranui_speednostops['prev_point_id'].isna().any())
 # False, so drop columns with 'first point
 t_Ranui_speednostops_prep = t_Ranui_speednostops[t_Ranui_speednostops["prev_point_id"] != "first point"].copy()
 # for now: only keep columns of interest
-t_Ranui_speednostops_prep = t_Ranui_speednostops_prep[['point_id', 'speed_kmh', 'geometry', 'prev_point_id']].copy()
+#t_Ranui_speednostops_prep = t_Ranui_speednostops_prep[['point_id', 'speed_kmh', 'geometry', 'prev_point_id']].copy()
+t_Ranui_speednostops_prep = t_Ranui_speednostops_prep[['uid', 'tid', 'point_id', 'geometry', 'prev_point_id', 'speed_kmh', 'unix_timestamp', 'time_diff_s', 'distance_m', 'acceleration']].copy()
+
 t_Ranui_speednostops_prep.crs
 
 #%% now get geometry of prev_point
@@ -1095,7 +1097,7 @@ prev_point = t_Ranui_speednostops_prep['prev_point_id'].copy()
 prev_point.head()
 
 #%% df of geometries
-point_geom_df = t_Ranui_speednostops[['point_id', 'geometry']].copy()
+point_geom_df = t_Ranui_speednostops[['point_id', 'geometry', 'unix_timestamp']].copy()
 point_geom_df
 #%% merge to prev_point
 print(len(prev_point))
@@ -1107,7 +1109,7 @@ prev_point_geom.head()
 #%% rename geometry column 
 print(type(prev_point_geom)) # not a gdf anymore
 
-prev_point_geom = prev_point_geom.rename(columns={"geometry": "prev_point_geometry"})
+prev_point_geom = prev_point_geom.rename(columns={"geometry": "prev_point_geometry", "unix_timestamp": "prev_point_unix"})
 prev_point_geom = gpd.GeoDataFrame(prev_point_geom, geometry="prev_point_geometry", crs=2193)
 
 print(prev_point_geom.crs)
@@ -1141,28 +1143,29 @@ print(t_Ranui_speednostops_od_o5['geoms_equal'].value_counts()) # now all are fa
 t_Ranui_speednostops_od_o5.head()
 
 #%% add lines connecting od
-from shapely.geometry import LineString
-
-t_Ranui_speednostops_od_o5['speed_line'] = t_Ranui_speednostops_od_o5.apply(lambda row: LineString([row['geometry'], row['prev_point_geometry']]), axis=1)
-
-t_Ranui_speednostops_od_o5['speed_line_m'] = t_Ranui_speednostops_od_o5['speed_line'].length
-t_Ranui_speednostops_od_o5 = t_Ranui_speednostops_od_o5.set_geometry('speed_line')
-print(t_Ranui_speednostops_od_o5.crs)
-
-t_Ranui_speednostops_od_o5.head() # lines are not 0 anymore
-
-#%% 
-t_Ranui_speednostops_od_o5.head().plot() # and they do show up
+#from shapely.geometry import LineString
+#t_Ranui_speednostops_od_o5['speed_line'] = t_Ranui_speednostops_od_o5.apply(lambda row: LineString([row['geometry'], row['prev_point_geometry']]), axis=1)
+#t_Ranui_speednostops_od_o5['speed_line_m'] = t_Ranui_speednostops_od_o5['speed_line'].length
+#t_Ranui_speednostops_od_o5 = t_Ranui_speednostops_od_o5.set_geometry('speed_line')
+#print(t_Ranui_speednostops_od_o5.crs)
+#print(t_Ranui_speednostops_od_o5.head()) # lines are not 0 anymore
+#t_Ranui_speednostops_od_o5.head().plot() # and they do show up
 
 #%%
 t_Ranui_speednostops_od_o5 = t_Ranui_speednostops_od_o5.set_crs(2193, allow_override=True)
 print(t_Ranui_speednostops_od_o5.crs)
 
-#%%
-t_Ranui_speednostops_od_o5_gpkg = t_Ranui_speednostops_od_o5.drop(columns=["geometry", "prev_point_geometry"])
-print(t_Ranui_speednostops_od_o5_gpkg.geometry)
-print(t_Ranui_speednostops_od_o5_gpkg.crs)
-t_Ranui_speednostops_od_o5_gpkg.to_file("D:/paper2/Data/Output/Ranui_cloaked_2sig100150/Ranui_speed/ranui_speed_lines/t_Ranui_speednostops_od_o5_lines.gpkg", driver="GPKG")
+#%% too look at the lines
+#t_Ranui_speednostops_od_o5_gpkg = t_Ranui_speednostops_od_o5.drop(columns=["geometry", "prev_point_geometry"])
+#print(t_Ranui_speednostops_od_o5_gpkg.geometry)
+#print(t_Ranui_speednostops_od_o5_gpkg.crs)
+#t_Ranui_speednostops_od_o5_gpkg.to_file("D:/paper2/Data/Output/Ranui_cloaked_2sig100150/Ranui_speed/ranui_speed_lines/t_Ranui_speednostops_od_o5_lines.gpkg", driver="GPKG")
+
+
+
+
+
+
 
 #%% now that geometries are fixed, try shortest path again. because lines are not aligned with roads.
 # also is there speed attached to the lines?
@@ -1183,7 +1186,7 @@ print(t_Ranui_speednostops_od_o5_origin.crs)
 print(t_Ranui_speednostops_od_o5_origin.geometry)
 
 # clean df
-t_Ranui_speednostops_od_o5_origin = t_Ranui_speednostops_od_o5_origin.drop(columns=["prev_point_id", "prev_point_geometry", "geoms_equal", "id_equal", "speed_line", "speed_line_m"])
+t_Ranui_speednostops_od_o5_origin = t_Ranui_speednostops_od_o5_origin.drop(columns=["prev_point_id", "prev_point_geometry", "geoms_equal", "id_equal", "prev_point_unix"]) #"speed_line", "speed_line_m"])
 # add OriginDestination column - point aka origin of speed calc
 t_Ranui_speednostops_od_o5_origin['OriginDestination'] = 'origin'
 
@@ -1195,9 +1198,9 @@ t_Ranui_speednostops_od_o5_origin.head()
 t_Ranui_speednostops_od_o5_destination = t_Ranui_speednostops_od_o5.copy()
 print(t_Ranui_speednostops_od_o5_destination.columns)
 
-t_Ranui_speednostops_od_o5_destination = t_Ranui_speednostops_od_o5_destination.drop(columns=["point_id", "geometry", "geoms_equal", "id_equal", "speed_line", "speed_line_m"])
+t_Ranui_speednostops_od_o5_destination = t_Ranui_speednostops_od_o5_destination.drop(columns=["point_id", "geometry", "unix_timestamp", "geoms_equal", "id_equal"]) #, "speed_line", "speed_line_m"])
 
-t_Ranui_speednostops_od_o5_destination = t_Ranui_speednostops_od_o5_destination.rename(columns={"prev_point_geometry": "geometry"})
+t_Ranui_speednostops_od_o5_destination = t_Ranui_speednostops_od_o5_destination.rename(columns={"prev_point_geometry": "geometry", "prev_point_unix": "unix_timestamp"})
 t_Ranui_speednostops_od_o5_destination = t_Ranui_speednostops_od_o5_destination.set_geometry("geometry")
 print(t_Ranui_speednostops_od_o5_destination.crs)
 print(t_Ranui_speednostops_od_o5_destination.geometry)
@@ -1252,9 +1255,18 @@ def shortest_path_speed(od_df, network = 'drive', local_crs = 2193):
     destination = od_df[od_df['origin_destination'] == 'destination']
     # store odid info
     odid = od_df['odid'].unique()[0]
-    #uid_bckup = origin['uid'].unique()[0]
-    #tid_bckup = origin['tid'].unique()[0]
+    uid_bckup = origin['uid'].unique()[0]
+    tid_bckup = origin['tid'].unique()[0]
     #print(f'processing {odid}')
+
+    # speed relevant
+    speed_kmh = od_df['speed_kmh'].unique()[0]
+    acceleration = od_df['acceleration'].unique()[0]
+    distance_m = od_df['distance_m'].unique()[0]
+    time_diff_s = od_df['time_diff_s'].unique()[0]
+    unix_origin = origin['unix_timestamp'].unique()[0]
+    unix_destination = origin['unix_timestamp'].unique()[0]
+
     
     
     # Reproject all data
@@ -1302,8 +1314,14 @@ def shortest_path_speed(od_df, network = 'drive', local_crs = 2193):
                             (graph_proj.nodes[v]['x'], graph_proj.nodes[v]['y'])])
 
         edge_data.append({
-            #'uid' : uid_bckup,
-            #'tid' : tid_bckup,
+            'uid' : uid_bckup,
+            'tid' : tid_bckup,
+            'speed_kmh' : speed_kmh, 
+            'acceleration' : acceleration, 
+            'distance_m' : distance_m, 
+            'time_diff_s' : time_diff_s, 
+            'unix_origin' : unix_origin, 
+            'unix_destination' : unix_destination,
             'shortest_path_id_od': odid,
             'u_start_node': u,
             'v_end_node': v,
@@ -1322,10 +1340,18 @@ def shortest_path_speed(od_df, network = 'drive', local_crs = 2193):
     shortest_route = gpd.GeoDataFrame({'geometry': [path]}, geometry='geometry', crs=route_nodes.crs)  # or 'EPSG:2193' if in meters, # FINAL SHORTEST PATH
     
     # add attributes of points to connect
-    #shortest_route['uid'] = origin['uid'].unique()[0]
-    #shortest_route['tid'] = origin['tid'].unique()[0]
+    shortest_route['uid'] = origin['uid'].unique()[0]
+    shortest_route['tid'] = origin['tid'].unique()[0]
 
     shortest_route['shortest_path_id_od'] = odid
+    shortest_route['speed_kmh'] = speed_kmh
+
+    shortest_route['acceleration'] = acceleration
+    shortest_route['distance_m'] = distance_m
+    shortest_route['time_diff_s'] = time_diff_s
+    shortest_route['unix_origin'] = unix_origin
+    shortest_route['unix_destination'] = unix_destination
+
     #shortest_route['origin_timestamp'] = origin['unix_timestamp'].unique()[0]
     #shortest_route['destination_timestamp'] = destination['unix_timestamp'].unique()[0]
 
