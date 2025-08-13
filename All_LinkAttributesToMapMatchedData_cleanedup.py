@@ -1887,6 +1887,282 @@ failed, errors = process_all_dfs_concurrently(speed_onEdges_gdf_validOD_wgs_l)
 
 
 
+#%% update to function and data to be processed
+# get list of speed_id (now odid for function)
+speed_id_od = speed_onEdges_gdf_validOD_wgs.odid.unique()
+len(speed_id_od)
+#%% check for existing edges between points and copy them to a new folder
+import os
+import shutil
+from tqdm import tqdm
+
+# Paths
+src_folder = r"D:\paper2\Data\Output\Ranui_cloaked_2sig100150\Ranui_speed\ranui_speed_shortestpath\edges"
+dst_folder = r"D:/paper2/Data/Output/Ranui_cloaked_2sig100150/Ranui_cloakedareas_shortestpath/Ranui_clakedareas_shortestpath_edges_fisrtrun"
+
+os.makedirs(dst_folder, exist_ok=True)
+
+# list of IDs
+ids_list = speed_onEdges_gdf_validOD_wgs.odid.unique()
+ids_set = set(ids_list)  # faster lookups
+matched_ids = set()
+
+# Loop through files in folder
+for file_name in tqdm(os.listdir(src_folder), desc="Checking files"):
+    if not file_name.endswith(".parquet"):
+        continue
+    
+    # Extract the ID from the filename
+    if file_name.startswith("Ranui_speedo5_edges_"):
+        file_id = file_name.replace("Ranui_speedo5_edges_", "").replace(".parquet", "")
+        
+        if file_id in ids_set:
+            matched_ids.add(file_id)
+            
+            # Copy file to new folder
+            src_path = os.path.join(src_folder, file_name)
+            dst_path = os.path.join(dst_folder, file_name)
+            shutil.copy2(src_path, dst_path)
+
+# Remove matched IDs from list
+remaining_ids = list(ids_set - matched_ids)
+
+print(F"original number of ids {len(ids_list)}")
+print(f"Matched {len(matched_ids)} files, copied to {dst_folder}") # 4,233 points of interests already processed before (edges generated)
+print(f"Remaining IDs: {len(remaining_ids)}") # 20,792 remaining
+
+#%%
+remaining_ids_set = set(remaining_ids) # set is faster
+print(len(speed_onEdges_gdf_validOD_wgs)) # 50,050
+speed_onEdges_gdf_validOD_wgs_filtered = speed_onEdges_gdf_validOD_wgs[speed_onEdges_gdf_validOD_wgs["odid"].isin(remaining_ids_set)].copy()
+print(f"Filtered dataframe has {len(speed_onEdges_gdf_validOD_wgs_filtered)} rows") # 41,584 
+print(speed_onEdges_gdf_validOD_wgs_filtered.geometry)
+print(speed_onEdges_gdf_validOD_wgs_filtered.crs)
+speed_onEdges_gdf_validOD_wgs_filtered.head()
+#%% double check there is two records for each odid - should be the case
+(speed_onEdges_gdf_validOD_wgs_filtered["odid"].value_counts().eq(2).all())
+
+#%% split df into their own df files
+import os
+
+output_folder = r"D:/paper2/Data/Output/Ranui_cloaked_2sig100150/Ranui_cloakedareas_shortestpath/Ranui_speed_od_remaining" 
+os.makedirs(output_folder, exist_ok=True)
+
+for odid, df_group in speed_onEdges_gdf_validOD_wgs_filtered.groupby("odid"):
+    file_path = os.path.join(output_folder, f"Ranui_speedo5_edges_{odid}.parquet")
+    df_group.to_parquet(file_path, index=False)
+
+#%% workinng with a list of df is faster but takes up more memory
+# clear memory
+# List all variable names in the current global namespace
+list(globals().keys())
+# only want to keep 
+#speed_onEdges_gdf_validOD_wgs_filtered as a list
+
+for name in ['pickle_folder', 'gdfs', 'cleaned_geoms', 'df', 'gdf', 'Ranui_mapmatched_gdf', 'df_counts', 'total',
+ 'df_orig', 'duplicates_in_orig', 'duplicate_key_counts', 'df_orig_deduped', 'duplicates_combined', 'Ranui_mapmatched_gdf_deduped',
+ 'df_orig_mapmatched', 'gdf_orig_mapmatched', 'missing_geometry', 'columns_to_fill', 'prev_status',
+ 'm_false', 'm_false_has_geom', 'mask', 'compute_gap_label_working', 'gdf_orig_mapmatched_backup', 'gaplabel_false',
+ 'row', 'label', 'point_id', 'search_space', 'direction', 'is_edge_case', 'next_valid', 'valid_row',
+ 'gdf_orig_mapmatched_p', 'dumps', 'get_valid_od', 'gdf_orig_mapmatched_od', 'od_df', 'LineString', 'shortest_path',
+ 'routes_l', 'edges_l', 'failed_odids', 'l', 'odid', 'result', 'route', 'edge', 'routes_gdf', 'edges_gdf',
+ 'total_odids', 'failed_count', 'failed_percentage', 'failed_odids_df', 'center', 'm', 'edges_4326',
+ 'od_df_4326', 'unique_ids', 'colors', 'color_dict', 'bounds', 'style_function', 'suburbs', 'suburbs_4326',
+ 'speed_gdf', 'speed_4326', 'speed_gdf_fix', 'mapping', 'shape', 'non_empty_count', 'empty_count',
+ 'speed_onEdges_gdf', 'point_style', 'speed_gdf_4326', 'non_polygons', 'gdf_true', 'gdf_false', 'valid_speed_ids',
+ 'speed_onEdges_gdf_validOD', 'shortest_path_speed_edges', 'speed_onEdges_gdf_validOD_l', 'speed_onEdges_gdf_validOD_wgs',
+ 'speed_onEdges_gdf_validOD_wgs_l', 'speed_id_od', 'matched_ids', 'remaining_ids', 'remaining_ids_set',
+ 'df_group']:
+    if name in globals():
+        del globals()[name] # hasnÄt changed RAM usage
+#%% speed_onEdges_gdf_validOD_wgs_filtered as a list
+speed_onEdges_gdf_validOD_wgs_filtered_l = [
+    group for _, group in speed_onEdges_gdf_validOD_wgs_filtered.groupby("odid")
+]
+#%% check geometry
+print(speed_onEdges_gdf_validOD_wgs_filtered_l[0].crs)  
+print(speed_onEdges_gdf_validOD_wgs_filtered_l[0].geometry)  
+
+
+#%% updated code
+import os
+#from concurrent.futures import ProcessPoolExecutor, as_completed # better for shortest path, but doesnt work with interactive windows
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from tqdm import tqdm
+
+max_workers = os.cpu_count()
+
+import traceback
+
+# shortest path based on https://github.com/bryanvallejo16/shortest-path-osm/blob/main/shortest_path_osm_updated_example.ipynb
+
+import pandas as pd
+import geopandas as gpd
+from shapely.geometry import LineString, Point
+import osmnx  as ox
+import networkx as nx
+import matplotlib.pyplot as plt
+
+import warnings
+warnings.filterwarnings('ignore')
+
+def shortest_path_speed_edges(od_df, network = 'drive', local_crs = 2193):
+    '''
+    origin and destination <geodataframe> crs 4326 (crs gets updated), --> one row for origin, one for destination, one df per origin destination pair
+    network <str> drive, bike, walk
+    return shortest path <GeoDataFrame>
+    '''
+    
+    convex = od_df.unary_union.convex_hull
+    graph_extent = convex.buffer(0.02)
+    
+    # fetching graph
+    graph = ox.graph_from_polygon(graph_extent, network_type= network)
+    # Reproject the graph
+    # graph_proj = ox.project_graph(graph) # estimates projected crs, why not set it to 2193 instead
+    graph_proj = ox.project_graph(graph, to_crs=local_crs)
+    
+    # Get the GeoDataFrame
+    #edges = ox.graph_to_gdfs(graph_proj, nodes=False)
+    
+    # Get CRS info UTM
+    #local_crs = edges.crs
+    
+    # sepearte origin destination pair into their own df
+    origin = od_df[od_df['origin_destination'] == 'origin']
+    destination = od_df[od_df['origin_destination'] == 'destination']
+    # store odid info
+    odid = od_df['odid'].unique()[0]
+    uid_bckup = origin['uid'].unique()[0]
+    tid_bckup = origin['tid'].unique()[0]
+    #print(f'processing {odid}')
+
+    # speed relevant
+    speed_kmh = od_df['speed_kmh'].unique()[0]
+    acceleration = od_df['acceleration'].unique()[0]
+    distance_m = od_df['distance_m'].unique()[0]
+    time_diff_s = od_df['time_diff_s'].unique()[0]
+    unix_origin = origin['unix_timestamp'].unique()[0]
+    unix_destination = destination['unix_timestamp'].unique()[0]
+    
+    # Reproject all data
+    origin_proj = origin.to_crs(crs=local_crs)
+    destination_proj = destination.to_crs(crs=local_crs)
+
+    # after creating destination_proj
+    if destination_proj.empty or destination_proj.geometry.is_empty.any() or destination_proj.geometry.isna().any():
+        print("Warning: Destination GeoDataFrame has empty or missing geometries!")
+        print(destination_proj)
+        return None  # skip this OD pair
+    if destination_proj.geometry.x.isna().any() or destination_proj.geometry.y.isna().any():
+        print("Warning: Destination geometry contains NaNs in x or y coordinates!")
+        return None
+
+   
+    
+    # nodes from the graph
+    #nodes = ox.graph_to_gdfs(graph_proj, edges=False)
+    # get nearest nodes
+    closest_origin_node = ox.nearest_nodes(G=graph_proj, X=origin_proj.geometry.x, Y=origin_proj.geometry.y)[0]
+    closest_destination_node = ox.nearest_nodes(G=graph_proj, X=destination_proj.geometry.x, Y=destination_proj.geometry.y)[0]
+    # find shortest routes between nodes
+    # list of nodes along the shortest path
+    route = nx.shortest_path(graph_proj, source=closest_origin_node, target=closest_destination_node, weight='length')
+    # Extract the nodes of the route
+    #route_nodes = nodes.loc[route] # gdf of nodes along the shortest path
+    
+    if route[0] == route[-1]:
+        print(f"Origin and destination are the same node for od pair {odid}! Skipping.")
+        return None  # for now
+
+    # extract the edges along the route for more attributes
+    edge_data = []
+    for u, v in zip(route[:-1], route[1:]):
+        edge_dict = graph_proj.get_edge_data(u, v)
+        edge = edge_dict[0] if isinstance(edge_dict, dict) else edge_dict
+
+        if 'geometry' in edge:
+            geom = edge['geometry']
+        else:
+            geom = LineString([(graph_proj.nodes[u]['x'], graph_proj.nodes[u]['y']),
+                            (graph_proj.nodes[v]['x'], graph_proj.nodes[v]['y'])])
+
+        edge_data.append({
+            'uid' : uid_bckup,
+            'tid' : tid_bckup,
+            'speed_kmh' : speed_kmh, 
+            'acceleration' : acceleration, 
+            'distance_m' : distance_m, 
+            'time_diff_s' : time_diff_s, 
+            'unix_origin' : unix_origin, 
+            'unix_destination' : unix_destination,
+            'shortest_path_id_od': odid,
+            'u_start_node': u,
+            'v_end_node': v,
+            'osmid': edge.get('osmid'),
+            'name': edge.get('name'),
+            'length': edge.get('length'),
+            'maxspeed': edge.get('maxspeed'),
+            'geometry': geom
+        })
+    edge_gdf = gpd.GeoDataFrame(edge_data, geometry='geometry', crs=graph_proj.graph['crs'])
+   
+    return(edge_gdf) 
+
+def process_single_df(df):
+    try:
+        speed_id = df.odid.unique()[0]
+        edge = shortest_path_speed_edges(df)
+        if edge is None:
+            return ('fail', speed_id)
+
+        edge['osmid'] = edge['osmid'].apply(
+            lambda x: '_'.join(map(str, x)) if isinstance(x, list) else (str(x) if x is not None else '')
+        )
+        output_path = os.path.join(
+            "D:", "paper2", "Data", "Output", "Ranui_cloaked_2sig100150",
+            "Ranui_cloakedareas_shortestpath", "Ranui_speed_cloakedareas_shortestpath_edges",
+            f"Ranui_speedo5_edges_{speed_id}.parquet"
+        )
+        edge.to_parquet(output_path)
+        return ('success', speed_id)
+    except Exception:
+        print(f"Error processing odid {speed_id}:\n{traceback.format_exc()}")
+        return ('error', speed_id if 'speed_id' in locals() else 'unknown')
+
+
+def process_all_dfs(df_list):
+    fails, errors = [], []
+    #with ProcessPoolExecutor(max_workers=max_workers) as executor:
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = {executor.submit(process_single_df, df): df for df in df_list}
+
+        for future in tqdm(as_completed(futures), total=len(futures), desc="Processing DataFrames"):
+            status, speed_id = future.result()
+            if status == 'fail':
+                fails.append(speed_id)
+            elif status == 'error':
+                errors.append(speed_id)
+
+    return fails, errors
+
+failed, errors = process_all_dfs(speed_onEdges_gdf_validOD_wgs_filtered_l)
+print(f"Failed: {failed}")
+print(f"Errors: {errors}") # started running 12:35pm 13 Aug
+
+#%% running without multiprocessing - works
+for df in speed_onEdges_gdf_validOD_wgs_filtered_l[:2]:
+    try:
+        status, speed_id = process_single_df(df)
+        print(f"{status} - {speed_id}")
+    except Exception as e:
+        print(f"Error: {e}")
+
+
+
+
+
+
 
 
 
