@@ -58,6 +58,13 @@ speed_onEdges_s_osmidfixed[['osmid', 'geometry', 'edge_id']].head()
 #%% (3) add time for afternoon peak
 from datetime import time
 
+# (3a) convert unix to datetime
+speed_onEdges_s_osmidfixed['origin_datetime_nz'] = (
+    pd.to_datetime(speed_onEdges_s_osmidfixed['unix_origin'], unit='s', utc=True)
+    .dt.tz_convert('Pacific/Auckland')
+)
+
+# (3b) add peak hours
 peak_start = time(14, 0)
 peak_end = time(16, 30)
 
@@ -81,7 +88,7 @@ speed_onEdges_s_osmidfixed.to_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\
 #%% (4) can now calculate speed per osmid
 avg_speed_by_osmid = (
     speed_onEdges_s_osmidfixed
-    .groupby('osmid_final')['speed_kmh']
+    .groupby('edge_id')['speed_kmh']
     .agg(
         mean_speed='mean',
         min_speed='min',
@@ -94,16 +101,6 @@ avg_speed_by_osmid = (
 
 avg_speed_by_osmid # 218 osmids for now
 # 476  osmid_final
-
-#%% now look at speed by time of day
-print(speed_onEdges_s_osmidfixed['unix_origin'].dtypes) #unix_origin, unix_destination
-# only add afternoon peak hours for now
-# 2.30 to 4.30
-speed_onEdges_s_osmidfixed['origin_datetime_nz'] = (
-    pd.to_datetime(speed_onEdges_s_osmidfixed['unix_origin'], unit='s', utc=True)
-    .dt.tz_convert('Pacific/Auckland')
-)
-speed_onEdges_s_osmidfixed.head()
 
 
 #%% speed averages for peak weekday afternoon hours
