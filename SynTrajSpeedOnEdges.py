@@ -926,6 +926,20 @@ TomTom_Ranui_matched_final['geom_wkt'] = TomTom_Ranui_matched_final['geom_wkt'].
 TomTom_Ranui_matched_final.to_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats/TomTom_edgesAssigned.parquet")
 
 
+#%% get median speed per edge
+TomTom_Ranui_matched_final_counts = (
+    TomTom_Ranui_matched_final
+    .groupby("edge_id")["TT_Id"]
+    .nunique()
+    .reset_index(name="unique_TT_Id_count")
+)
+
+print(TomTom_Ranui_matched_final_counts.unique_TT_Id_count.min()) #1
+print(TomTom_Ranui_matched_final_counts.unique_TT_Id_count.median()) #3
+print(TomTom_Ranui_matched_final_counts.unique_TT_Id_count.max()) #20
+
+TomTom_Ranui_matched_final_counts
+# can't calculate median right now because speed info is not attached yet
 
 #%% out of interest, calculate stats on length of TomTom segments
 print(TomTom_Ranui.TT_Length.min()) # 3.6m!
@@ -935,3 +949,60 @@ print(TomTom_Ranui.TT_Length.max()) # 328m!
 print(TomTom_Ranui.TT_Length.std()) # 48m!
 
 
+#%% what about AT segments
+akl_speedlimits_matched_final_counts = (
+    akl_speedlimits_matched_final
+    .groupby("edge_id")["AT_OBJECTID"]
+    .nunique()
+    .reset_index(name="unique_AT_OBJECTID_count")
+)
+
+print(akl_speedlimits_matched_final_counts.unique_AT_OBJECTID_count.min()) #1
+print(akl_speedlimits_matched_final_counts.unique_AT_OBJECTID_count.median()) #1
+print(akl_speedlimits_matched_final_counts.unique_AT_OBJECTID_count.max()) #3
+
+akl_speedlimits_matched_final_counts
+
+#%%
+akl_speedlimits_matched_final # AT_ns_speed_limit is the column of interest
+
+#%% look at those edges with multiple AT objects
+akl_more_than_one = akl_speedlimits_matched_final_counts[
+    akl_speedlimits_matched_final_counts["unique_AT_OBJECTID_count"] > 1
+]
+akl_more_than_one_id = akl_more_than_one.edge_id.unique()
+
+akl_more_than_one_id_df = akl_speedlimits_matched_final[akl_speedlimits_matched_final['edge_id'].isin(akl_more_than_one_id)]
+
+# For each edge_id, check if all AT_ns_speed_limit values are the same
+check_speed_limits = (
+    akl_more_than_one_id_df
+    .groupby("edge_id")["AT_ns_speed_limit"]
+    .nunique()
+    .reset_index(name="unique_speed_limit_count")
+)
+
+# Add a flag for whether they are the same
+check_speed_limits["same_speed_limit"] = check_speed_limits["unique_speed_limit_count"] == 1
+
+check_speed_limits # some have different speed limits, this is problematic
+
+#%%
+check_speed_limits_id_same_l = check_speed_limits[check_speed_limits['same_speed_limit']==True].edge_id.unique()
+check_speed_limits_id_same_l
+#%%
+check_speed_limits_id_diff_l = check_speed_limits[check_speed_limits['same_speed_limit']==False].edge_id.unique()
+check_speed_limits_id_diff_l
+
+check_speed_limits_id_diff_df = akl_speedlimits_matched_final[akl_speedlimits_matched_final['edge_id'].isin(check_speed_limits_id_diff_l)]
+check_speed_limits_id_diff_df = check_speed_limits_id_diff_df.sort_values("edge_id")
+check_speed_limits_id_diff_df
+# ok, only difference is 50 vs 'Variable 40 to 50'
+
+#%%
+check_speed_limits_id_diff_df.AT_ns_speed_limit.dtype # Object. WOuld need integer to calculate synthetic speed
+#%% replace speeds that are strings with nan
+import pandas as pd
+check_speed_limits_id_diff_df['AT_ns_speed_limit_int'] = pd.to_numeric(check_speed_limits_id_diff_df['AT_ns_speed_limit'], errors='coerce')
+check_speed_limits_id_diff_df
+# --> final df can only have non nan speed limits - AT_ns_speed_limit_int
