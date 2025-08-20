@@ -1262,8 +1262,72 @@ print(Ranui_sen_shortestroute.crs)
 print(Ranui_sen_shortestroute.geometry)
 Ranui_sen_shortestroute.head() 
 
+
+
 #%% this is the shortest path, not the edges along the shortest path
 Ranui_sen_shortestroute.columns # osmid
+
+#%% no timestamps. must look up point_id_ts for tinmetsamps
+# try this one
+input_path = r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_mapmatched_trajectoryattributeslinked\Ranui_attributes_all_mapmatched_final_Aug12.parquet"
+gdf_orig_mapmatched = gpd.read_parquet(input_path)
+gdf_orig_mapmatched.columns
+
+#%%% point_id_t is only unique per tid
+# create a look up for timestamps of point_id_t
+# make point_id_t unique
+gdf_orig_mapmatched['point_id_t_lookup'] = gdf_orig_mapmatched['point_id_t'].astype('str') + '_' + gdf_orig_mapmatched['tid']
+
+# add a df to lookup timestamps
+point_id_t_unix_df = gdf_orig_mapmatched[['point_id_t_lookup', 'unix_timestamp']].copy()
+# there shouldn't be duplicates
+print(len(point_id_t_unix_df))
+print(point_id_t_unix_df.point_id_t_lookup.nunique())
+point_id_t_unix_df.head()
+
+#%%
+output_path = r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final\point_id_t_unix_lookup.parquet"
+point_id_t_unix_df.to_parquet(output_path, engine='pyarrow', index=False)
+
+#%% now add these to the shortest route
+# add point_id_t based on shortest_path_id_od
+split_cols = Ranui_sen_shortestroute['shortest_path_id_od'].str.split('_', n=3, expand=True)
+# assign new columns
+Ranui_sen_shortestroute['origin_point_id_t'] = split_cols[0]
+Ranui_sen_shortestroute['destination_point_id_t'] = split_cols[1]
+
+Ranui_sen_shortestroute.head()
+#%% now make them uniuqe, i.e add tid back
+Ranui_sen_shortestroute['origin_point_id_t_lookup'] = Ranui_sen_shortestroute['origin_point_id_t'].astype('str') + '_' + Ranui_sen_shortestroute['tid']
+Ranui_sen_shortestroute['destination_point_id_t_lookup'] = Ranui_sen_shortestroute['destination_point_id_t'].astype('str') + '_' + Ranui_sen_shortestroute['tid']
+Ranui_sen_shortestroute.head()
+
+
+#%% now add timestamps for origin
+Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute.merge(point_id_t_unix_df, 
+                              left_on = 'origin_point_id_t_lookup',
+                              right_on = 'point_id_t_lookup',
+                              how='left')
+
+Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.rename(
+    columns={'unix_timestamp': 'origin_unix_timestamp'}
+)
+Ranui_sen_shortestroute_timestamp.head()
+
+#%% can add destination timetsamp just for completeness
+Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.drop(columns=['point_id_t_lookup'])
+
+Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.merge(point_id_t_unix_df, 
+                              left_on = 'destination_point_id_t_lookup',
+                              right_on = 'point_id_t_lookup',
+                              how='left')
+
+Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.rename(
+    columns={'unix_timestamp': 'destination_unix_timestamp'}
+)
+Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.drop(columns=['point_id_t_lookup'])
+
+Ranui_sen_shortestroute_timestamp.head()
 
 #%% still the probelm of chained osmids?
 # and the problem of different geometries for the same osmid
@@ -1303,6 +1367,7 @@ sample_shortestpath.shortest_path_id_od.unique()
 # 1007_1013_20201112_3d461f850b9b0b6e2af0124803217a74e9ad6b99
 # 1007_1013_tid
 # those are the point_id_t that were connected. must find the df to look up the timestamps
+
 
 
 
