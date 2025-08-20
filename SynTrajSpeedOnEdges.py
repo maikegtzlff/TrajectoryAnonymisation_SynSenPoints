@@ -984,12 +984,11 @@ check_speed_limits = (
 
 # Add a flag for whether they are the same
 check_speed_limits["same_speed_limit"] = check_speed_limits["unique_speed_limit_count"] == 1
-
 check_speed_limits # some have different speed limits, this is problematic
 
 #%%
 check_speed_limits_id_same_l = check_speed_limits[check_speed_limits['same_speed_limit']==True].edge_id.unique()
-check_speed_limits_id_same_l
+check_speed_limits_id_same_l # can drop one of the duplicates as speed is the same
 #%%
 check_speed_limits_id_diff_l = check_speed_limits[check_speed_limits['same_speed_limit']==False].edge_id.unique()
 check_speed_limits_id_diff_l
@@ -998,11 +997,37 @@ check_speed_limits_id_diff_df = akl_speedlimits_matched_final[akl_speedlimits_ma
 check_speed_limits_id_diff_df = check_speed_limits_id_diff_df.sort_values("edge_id")
 check_speed_limits_id_diff_df
 # ok, only difference is 50 vs 'Variable 40 to 50'
-
+# 
 #%%
-check_speed_limits_id_diff_df.AT_ns_speed_limit.dtype # Object. WOuld need integer to calculate synthetic speed
+check_speed_limits_id_diff_df.AT_ns_speed_limit.dtype # Object. Would need integer to calculate synthetic speed
 #%% replace speeds that are strings with nan
 import pandas as pd
 check_speed_limits_id_diff_df['AT_ns_speed_limit_int'] = pd.to_numeric(check_speed_limits_id_diff_df['AT_ns_speed_limit'], errors='coerce')
 check_speed_limits_id_diff_df
 # --> final df can only have non nan speed limits - AT_ns_speed_limit_int
+# remove nans => removing the duplicate egde_ids
+# get list of object_id with nan for speed limit
+
+#%% clean AT df by removing duplicate edge_ids
+# decicde on the AT_objectid to remove
+# AT_OBJECTID where duplicate edge_id can be dropped: check_speed_limits_id_same_l # can drop one of the duplicates as speed is the same
+# Example lists you already have
+edge_ids_to_simplify = check_speed_limits_id_same_l  # just drop duplicates, keep first
+object_ids_to_remove = check_speed_limits_id_diff_df.loc[check_speed_limits_id_diff_df['AT_ns_speed_limit_int'].isna(), 'AT_OBJECTID'].tolist()  # explicitly remove these rows
+
+# ---- 1. Handle edge_id duplicates by keeping first ----
+akl_speedlimits_matched_final_final = pd.concat([
+    akl_speedlimits_matched_final[~akl_speedlimits_matched_final['edge_id'].isin(edge_ids_to_simplify)],
+    akl_speedlimits_matched_final[akl_speedlimits_matched_final['edge_id'].isin(edge_ids_to_simplify)]
+        .drop_duplicates('edge_id', keep='first')
+])
+
+# ---- 2. Remove rows by AT_OBJECTID ----
+akl_speedlimits_matched_final_final = akl_speedlimits_matched_final_final[
+    ~akl_speedlimits_matched_final_final['AT_OBJECTID'].isin(object_ids_to_remove)
+]
+#%%
+print(len(akl_speedlimits_matched_final_final) == akl_speedlimits_matched_final_final.edge_id.nunique())
+#%% export 
+akl_speedlimits_matched_final_final.to_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats/akl_speedlimits_edgesAssigned.parquet")
+# only interested in edge_id and AT_ns_speed_limit
