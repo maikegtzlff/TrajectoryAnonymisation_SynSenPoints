@@ -1329,12 +1329,29 @@ Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.drop(colum
 
 Ranui_sen_shortestroute_timestamp.head()
 
+#%% add a hour and weekday column
+# Convert unix_origin to datetime
+Ranui_sen_shortestroute_timestamp['datetime_origin'] = pd.to_datetime(
+    Ranui_sen_shortestroute_timestamp['origin_unix_timestamp'], unit='s'
+)
+
+# Extract hour and day of the week
+Ranui_sen_shortestroute_timestamp['hour_origin'] = Ranui_sen_shortestroute_timestamp['datetime_origin'].dt.hour
+Ranui_sen_shortestroute_timestamp['day_origin'] = Ranui_sen_shortestroute_timestamp['datetime_origin'].dt.day_name()
+
+Ranui_sen_shortestroute_timestamp.head()
+
+#%% export
+output_path = r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final\Ranui_sen_edges_shortestroute_timestamp.parquet"
+Ranui_sen_shortestroute_timestamp.to_parquet(output_path, engine='pyarrow', index=False)
+
+
 #%% still the probelm of chained osmids?
 # and the problem of different geometries for the same osmid
 
 # doesn't matter, just attaching the speed info based on osmid. can attach the same speed to two different rows. that is ok
 #%%
-sample_shortestpath = Ranui_sen_shortestroute[Ranui_sen_shortestroute['shortest_path_id_od'] == Ranui_sen_shortestroute['shortest_path_id_od'].unique()[0]]
+sample_shortestpath = Ranui_sen_shortestroute_timestamp[Ranui_sen_shortestroute_timestamp['shortest_path_id_od'] == Ranui_sen_shortestroute_timestamp['shortest_path_id_od'].unique()[0]]
 print(len(sample_shortestpath)) # 5
 print(sample_shortestpath.osmid.nunique()) # but 3 unique osmids
 # 5 egdes making up this shortest path
@@ -1362,11 +1379,10 @@ osmids = sample_shortestpath.osmid.unique()
 print(osmids)
 
 
-# NO START TIME, TAKE from shortest path id od. it
-sample_shortestpath.shortest_path_id_od.unique()
-# 1007_1013_20201112_3d461f850b9b0b6e2af0124803217a74e9ad6b99
-# 1007_1013_tid
-# those are the point_id_t that were connected. must find the df to look up the timestamps
+# START TIME, TAKE from shortest path id od. it
+print(sample_shortestpath.hour_origin.unique()) # same because it's one shortest path id
+print(sample_shortestpath.day_origin.unique())
+
 
 
 
