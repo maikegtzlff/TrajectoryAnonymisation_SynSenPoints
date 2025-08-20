@@ -1206,3 +1206,22 @@ TomTom_speedsedges_final = reduce(lambda left, right: left.merge(right, on="edge
 TomTom_speedsedges_final
 #%%
 TomTom_speedsedges_final.to_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats/TomTom_Ranui_matched_alltimes_medianedge.parquet", index=False)
+
+
+
+################################
+################################
+################################
+# build synthetic trajectories #
+#%% dfs to look up speed
+# median tom tom data: TomTom_speedsedges_final
+# TomTom_speedsedges_final.to_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats/TomTom_Ranui_matched_alltimes_medianedge.parquet", index=False)
+
+# AT speed limits: akl_speedlimits_matched_final_final
+# akl_speedlimits_matched_final_final.to_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats/akl_speedlimits_edgesAssigned.parquet")
+
+# raw speeds by user: u_avg_speed_by_uid_lookup.head()
+avg_speed_by_osmid_final.to_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats/avg_speed_by_osmid_final.parquet", index=False)
+u_avg_speed_by_uid_lookup.to_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats/u_avg_speed_by_uid_lookup.parquet", index=False)
+
+#%% look at shortest path to add synthetic trajectories on to
