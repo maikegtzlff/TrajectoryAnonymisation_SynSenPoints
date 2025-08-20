@@ -43,6 +43,9 @@ ranui_speed_shortestpathedges_gdf = gpd.GeoDataFrame(ranui_speed_shortestpathedg
 #%%
 print(ranui_speed_shortestpathedges_gdf.uid.nunique()) # 5 users, good
 ranui_speed_shortestpathedges_gdf.head()
+
+
+
 #%% also look at 
 import geopandas as gpd
 
@@ -140,23 +143,62 @@ speedOnOsmid_gdf.to_parquet(output_path, engine='pyarrow', index=False)
 
 ############################################################
 #%% assign tomtom and AT speed to osrm edges
-
-#% (1) are tomTom and AT network the same?
-akl_speedlimits
-TomTom_Ranui
-
 #%% edges 'network'
 import geopandas as gpd
 edges_network = gpd.read_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui/Edges.parquet")
 print(edges_network.crs)
 edges_network.head()
-#%%
+
+#%% merge the geometries of the different osmid geometries to one? to have my own bespoke network?
+print(len(edges_network))
+print(edges_network.osmid.nunique())
+# 513 vs 237 --> duplicate osmids
+
+print(edges_network.geometry.nunique()) # 423
+print(edges_network.geom_wkt.nunique()) # 423
+(edges_network['geometry'].apply(lambda g: g.wkt) == edges_network['geom_wkt']).all()
+# True, both geometry columns the same, one stored as geometry, one as string
+
+#%% disolve the different osmid geometries to one
+# but first check for consistency
+# Group by 'osmid' and count unique values for 'maxspeed' and 'name'
+consistency_check = edges_network.groupby('osmid').agg({
+    'maxspeed': 'nunique',
+    'name': 'nunique'
+})
+
+# Show rows where there’s more than one unique value (inconsistent)
+inconsistent = consistency_check[(consistency_check['maxspeed'] > 1) | (consistency_check['name'] > 1)]
+print(inconsistent)
+
+# Quick check if all osmids are consistent
+all_consistent = inconsistent.empty
+print(f"All osmids consistent? {all_consistent}")
+
+#%% now dissolve
+import geopandas as gpd
+
+print(edges_network.osmid.nunique())
+
+edges_dissolved = edges_network.dissolve(
+    by='osmid',
+    as_index=False,
+    aggfunc='first'  # safe because all other columns are consistent
+).reset_index(drop=True)
+
+print(f"Number of unique osmids after discolve: {edges_dissolved.osmid.nunique()}") # same as before
+edges_dissolved.head()
+
+#%% drop columns
+edges_dissolved.drop(columns=['geom_wkt', 'edge_id', 'u_start_node', 'v_end_node'], inplace=True)
+edges_dissolved.head()
+
+#%% look at network of sensitive osmids
 import folium
 import webbrowser
 
 # make sure gdf are in 4326
-akl_speedlimits = akl_speedlimits.to_crs(4326)
-edges_network = edges_network.to_crs(4326)
+edges_network = edges_dissolved.to_crs(4326)
 
 # Create map centered on first dataset
 m = folium.Map(
@@ -178,48 +220,53 @@ folium.GeoJson(
     }
 ).add_to(m)
 
-# Add first GeoDataFrame (blue, semi-transparent)
-folium.GeoJson(
-    akl_speedlimits,
-    name="akl_speedlimits",
-    style_function=lambda x: {
-        "color": "blue",
-        "weight": 3,
-        "opacity": 0.6
-    }
-).add_to(m)
-
-# Add second GeoDataFrame (red, semi-transparent)
-folium.GeoJson(
-    TomTom_Ranui,
-    name="TomTom_Ranui",
-    style_function=lambda x: {
-        "color": "red",
-        "weight": 3,
-        "opacity": 0.6
-    }
-).add_to(m)
-
-
-
-
 # Add a layer control so you can toggle visibility
 folium.LayerControl().add_to(m)
 
 # Save and open
 map_path = "map.html"
 m.save(map_path)
-webbrowser.open(map_path) # not an exact match, i.e., both have to be added to osrm edges individually
+webbrowser.open(map_path) 
+
+
+#%%
+output_path = r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final/ranui_sen_osmid_network.parquet"
+edges_dissolved.to_parquet(output_path, engine='pyarrow', index=False)
+
+# osmids of donwloaded osm data does not match the osmid returned in the shortestpath edges!
+# must work with own network of edges
 
 
 
-#%% NETWORK ALIGNMENT
-# Ensure same CRS
-edges_network = edges_network.to_crs(2193)
-TomTom_Ranui = TomTom_Ranui.to_crs(edges_network.crs)
-akl_speedlimits = akl_speedlimits.to_crs(edges_network.crs)
 
-# rename colummns for easier understanding
+#####################
+# NETWORK ALIGNMENT #
+#####################
+#%% load TomTom and AT networks
+# Ranui boundary
+suburbs_ranui = gpd.read_file(r'\\tsclient\R/Paper2_LinkingTrajectories/Data/extraData/Geometries/suburbs/nz-suburbs-and-localities.shp')
+suburbs_ranui = suburbs_ranui[suburbs_ranui['name']=='Ranui']
+print(suburbs_ranui.crs) # 2193
+
+#%% load auckland roadnetwork with speed limit attributes and clip to Ranui
+akl_speedlimits = gpd.read_file(r'\\tsclient\R/Paper2_LinkingTrajectories/Data/extraData/akl_speedlimits/Speed_Limits.geojson')
+akl_speedlimits.to_crs(suburbs_ranui.crs, inplace=True)
+
+print(akl_speedlimits.crs)
+akl_speedlimits = gpd.clip(akl_speedlimits, suburbs_ranui)
+akl_speedlimits.head()
+
+#%% load TomTom data and clip to Ranui
+TomTom_shp = gpd.read_file(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\extraData\TomTom_AKL\jobs_6954152_results_akl.shapefile/network.shp")
+TomTom_shp.to_crs(suburbs_ranui.crs, inplace=True)
+
+print(TomTom_shp.crs)
+TomTom_Ranui = gpd.clip(TomTom_shp, suburbs_ranui)
+TomTom_Ranui.head()
+
+
+
+#%% rename colummns for easier understanding
 TomTom_Ranui = TomTom_Ranui.add_prefix("TT_")
 akl_speedlimits = akl_speedlimits.add_prefix("AT_")
 
@@ -229,6 +276,16 @@ akl_speedlimits = akl_speedlimits.set_geometry("AT_geometry")
 
 print(TomTom_Ranui.crs)
 print(akl_speedlimits.crs)
+
+
+#%%
+input_path = r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final\ranui_sen_osmid_network.parquet"
+edges_network = gpd.read_parquet(input_path)
+print(edges_network.crs)
+print(edges_network.geometry)
+
+#%% add a copy of the geometry column to keep
+edges_network["geom_wkt"] = edges_network.geometry.to_wkt()
 
 #%%
 # inner joins because we are only interested in edges on the edges network and if there is no data from the other data source that is ok
@@ -245,10 +302,11 @@ akl_speedlimits_matched = gpd.sjoin_nearest(
 )
 
 TomTom_Ranui_matched.head()
+
 #%% did any match?
 num_total = len(TomTom_Ranui_matched)
-num_matched = TomTom_Ranui_matched['edge_id'].notna().sum()
-num_unmatched = TomTom_Ranui_matched['edge_id'].isna().sum()
+num_matched = TomTom_Ranui_matched['osmid'].notna().sum()
+num_unmatched = TomTom_Ranui_matched['osmid'].isna().sum()
 
 pct_matched = (num_matched / num_total) * 100
 pct_unmatched = (num_unmatched / num_total) * 100
@@ -258,8 +316,8 @@ print(f"Unmatched rows: {num_unmatched} ({pct_unmatched:.1f}%)") # 0%
 
 #%%
 num_total = len(akl_speedlimits_matched)
-num_matched = akl_speedlimits_matched['edge_id'].notna().sum()
-num_unmatched = akl_speedlimits_matched['edge_id'].isna().sum()
+num_matched = akl_speedlimits_matched['osmid'].notna().sum()
+num_unmatched = akl_speedlimits_matched['osmid'].isna().sum()
 
 pct_matched = (num_matched / num_total) * 100
 pct_unmatched = (num_unmatched / num_total) * 100
@@ -268,7 +326,6 @@ print(f"Matched rows: {num_matched} ({pct_matched:.1f}%)")
 print(f"Unmatched rows: {num_unmatched} ({pct_unmatched:.1f}%)") # 0%
 
 #%% look at the matched ones
-TomTom_Ranui_matched.head()
 
 #%%
 print(TomTom_Ranui_matched.dist_to_master.max()) # 4m
@@ -282,13 +339,13 @@ print(len(akl_speedlimits))
 print(len(akl_speedlimits_matched)) # both longer after matching, as expected as one original id can have multiple edge_ids
 
 #%% 
-TT_edge_counts = TomTom_Ranui_matched.groupby('TT_Id')['edge_id'].nunique().reset_index()
-TT_edge_counts.rename(columns={'edge_id': 'n_unique_edge_ids'}, inplace=True)
+TT_edge_counts = TomTom_Ranui_matched.groupby('TT_Id')['osmid'].nunique().reset_index()
+TT_edge_counts.rename(columns={'osmid': 'n_unique_osmids'}, inplace=True)
 TT_edge_counts.head()
 #%%
 # AT_OBJECTID is the segment id
-AT_edge_counts = akl_speedlimits_matched.groupby('AT_OBJECTID')['edge_id'].nunique().reset_index()
-AT_edge_counts.rename(columns={'edge_id': 'n_unique_edge_ids'}, inplace=True)
+AT_edge_counts = akl_speedlimits_matched.groupby('AT_OBJECTID')['osmid'].nunique().reset_index()
+AT_edge_counts.rename(columns={'osmid': 'n_unique_osmids'}, inplace=True)
 AT_edge_counts.head()
 
 #%% explore these matching outcomes
@@ -305,13 +362,10 @@ akl_speedlimits_matched[akl_speedlimits_matched['AT_OBJECTID'] == 5921]
 
 #%% look at this on a map
 s_akl_speedlimits_matched = akl_speedlimits_matched[akl_speedlimits_matched['AT_OBJECTID'] == 5921]
-s_akl_speedlimits_matched_edges = s_akl_speedlimits_matched.edge_id.unique()
-s_edges = edges_network[edges_network['edge_id'].isin(s_akl_speedlimits_matched_edges)]
-s_edges
+s_akl_speedlimits_matched_edges = s_akl_speedlimits_matched.osmid.unique()
+s_edges = edges_network[edges_network['osmid'].isin(s_akl_speedlimits_matched_edges)]
 
-
-
-#%% map these
+# map these
 import matplotlib.pyplot as plt
 import contextily as ctx
 import matplotlib.cm as cm
@@ -322,12 +376,12 @@ s_edges = s_edges.to_crs(epsg=3857)
 s_akl_speedlimits_matched = s_akl_speedlimits_matched.to_crs(epsg=3857)
 
 # Generate a color map for unique edge_ids
-unique_edges = s_edges["edge_id"].unique()
+unique_edges = s_edges["osmid"].unique()
 colormap = cm.get_cmap("tab20", len(unique_edges))
 edge_to_color = {eid: mcolors.to_hex(colormap(i)) for i, eid in enumerate(unique_edges)}
 
 # Map colors to the dataframe
-s_edges["color"] = s_edges["edge_id"].map(edge_to_color)
+s_edges["color"] = s_edges["osmid"].map(edge_to_color)
 
 fig, ax = plt.subplots(1, 1, figsize=(12, 10))
 
@@ -340,7 +394,7 @@ s_akl_speedlimits_matched.plot(ax=ax, color="black", linewidth=2, alpha=0.6, lab
 # Add basemap
 ctx.add_basemap(ax, source=ctx.providers.CartoDB.Positron)
 
-ax.set_title("edge ids and matching AT network")
+ax.set_title("osmids and matching AT network")
 ax.axis("off")
 ax.legend()
 plt.show()
@@ -363,7 +417,8 @@ akl_speedlimits_matched['match_correct'] = np.where(
 )
 
 match_percent = akl_speedlimits_matched['match_correct'].value_counts(normalize=True) * 100
-print(match_percent) # pretty much 50/%=
+print(match_percent) # pretty much 50/50 when looking at edge ids
+# now 60 False, 40 True based on OSMID
 
 #%% look at false
 false_match = akl_speedlimits_matched[akl_speedlimits_matched['match_correct']== False]
@@ -377,23 +432,20 @@ false_match_0 = false_match[false_match['dist_to_master']== 0]
 
 #%% map one of those
 s_fm_akl_speedlimits_matched = akl_speedlimits_matched[akl_speedlimits_matched['AT_OBJECTID'] == 6197]
-s_fm_akl_speedlimits_matched_edges = s_fm_akl_speedlimits_matched.edge_id.unique()
-s_fm_edges = edges_network[edges_network['edge_id'].isin(s_akl_speedlimits_matched_edges)]
-s_fm_edges
+s_fm_akl_speedlimits_matched_edges = s_fm_akl_speedlimits_matched.osmid.unique()
+s_fm_edges = edges_network[edges_network['osmid'].isin(s_akl_speedlimits_matched_edges)]
 
-
-#%%
 # Ensure CRS is Web Mercator
 s_fm_edges = s_fm_edges.to_crs(epsg=3857)
 s_fm_akl_speedlimits_matched = s_fm_akl_speedlimits_matched.to_crs(epsg=3857)
 
 # Generate a color map for unique edge_ids
-unique_edges = s_fm_edges["edge_id"].unique()
+unique_edges = s_fm_edges["osmid"].unique()
 colormap = cm.get_cmap("tab20", len(unique_edges))
 edge_to_color = {eid: mcolors.to_hex(colormap(i)) for i, eid in enumerate(unique_edges)}
 
 # Map colors to the dataframe
-s_fm_edges["color"] = s_fm_edges["edge_id"].map(edge_to_color)
+s_fm_edges["color"] = s_fm_edges["osmid"].map(edge_to_color)
 
 fig, ax = plt.subplots(1, 1, figsize=(12, 10))
 
@@ -406,7 +458,7 @@ s_fm_akl_speedlimits_matched.plot(ax=ax, color="black", linewidth=2, alpha=0.1, 
 # Add basemap
 ctx.add_basemap(ax, source=ctx.providers.CartoDB.Positron)
 
-ax.set_title("edge ids and matching AT network")
+ax.set_title("osmids and matching AT network")
 ax.axis("off")
 ax.legend()
 plt.show()
@@ -416,10 +468,8 @@ plt.show()
 
 #%% show the matching ones
 s_true_match = s_fm_akl_speedlimits_matched[s_fm_akl_speedlimits_matched['match_correct'] == True]
-s_true_match_edges = s_true_match.edge_id.unique()
-s_fm_true_edges = edges_network[edges_network['edge_id'].isin(s_true_match_edges)]
-s_fm_true_edges
-#%%
+s_true_match_edges = s_true_match.osmid.unique()
+s_fm_true_edges = edges_network[edges_network['osmid'].isin(s_true_match_edges)]
 s_true_match.plot()
 #%%
 s_fm_true_edges.plot()
@@ -430,12 +480,12 @@ s_fm_true_edges = s_fm_true_edges.to_crs(epsg=3857)
 s_true_match = s_true_match.to_crs(epsg=3857)
 
 # Generate a color map for unique edge_ids
-unique_edges = s_fm_true_edges["edge_id"].unique()
+unique_edges = s_fm_true_edges["osmid"].unique()
 colormap = cm.get_cmap("tab20", len(unique_edges))
 edge_to_color = {eid: mcolors.to_hex(colormap(i)) for i, eid in enumerate(unique_edges)}
 
 # Map colors to the dataframe
-s_fm_true_edges["color"] = s_fm_true_edges["edge_id"].map(edge_to_color)
+s_fm_true_edges["color"] = s_fm_true_edges["osmid"].map(edge_to_color)
 
 fig, ax = plt.subplots(1, 1, figsize=(12, 10))
 
@@ -450,31 +500,37 @@ s_fm_true_edges.plot(ax=ax, color=s_fm_true_edges["color"], linewidth=4, alpha=1
 # Add basemap
 ctx.add_basemap(ax, source=ctx.providers.CartoDB.Positron)
 
-ax.set_title("edge ids and matching AT network")
+ax.set_title("osmids and matching AT network")
 ax.axis("off")
 ax.legend()
 plt.show()
+
+
 
 #%% what happens if i only take the ones where names match? are all segnents assigned?
 # intersted in nunqiue AT_OBJECTID - same?
 print(akl_speedlimits.AT_OBJECTID.nunique())
 print(akl_speedlimits_matched[akl_speedlimits_matched['match_correct']== True].AT_OBJECTID.nunique()) 
 # only 46, 60 akl speedlimits not matched to edges
+# same based on osmid
 
 #%% look at the false matches
 match_false_ATgeom = akl_speedlimits_matched[akl_speedlimits_matched['match_correct']== False] # or just accept that not all AT segments can be matched succesfully
 print(match_false_ATgeom.head(1))
 match_false_ATgeom.head(1).plot()
+
+
+
 #%%
 import geopandas as gpd
 from shapely import wkt
 
 # Convert WKT strings to actual geometry
-#match_false_ATgeom['geom_wkt'] = match_false_ATgeom['geom_wkt'].apply(wkt.loads)
+match_false_ATgeom['geom_wkt'] = match_false_ATgeom['geom_wkt'].apply(wkt.loads)
 
 # Set geometry and CRS
 match_false_edgesgeom = match_false_ATgeom.set_geometry('geom_wkt')
-match_false_edgesgeom = match_false_edgesgeom.set_crs(epsg=2193)  # or whatever CRS you want
+match_false_edgesgeom = match_false_edgesgeom.set_crs(epsg=2193)  
 
 # Check
 print(match_false_edgesgeom.geometry)
@@ -519,6 +575,7 @@ gdf1 = match_false_ATgeom[match_false_ATgeom['AT_OBJECTID'] == 6197]
 gdf2 = match_false_edgesgeom[match_false_edgesgeom['AT_OBJECTID'] == 6197]
 
 match_True_ATgeom = akl_speedlimits_matched[akl_speedlimits_matched['match_correct']== True] 
+match_True_ATgeom["geom_wkt"] = match_True_ATgeom["geom_wkt"].apply(wkt.loads)
 match_True_edgesgeom = match_True_ATgeom.set_geometry('geom_wkt')
 match_True_edgesgeom = match_True_edgesgeom.set_crs(epsg=2193)  
 gdf4 = match_True_edgesgeom[match_True_edgesgeom['AT_OBJECTID'] == 6197]
@@ -546,58 +603,6 @@ match_True_ATgeom # would merge this to raw speeds based on edge_id
 # has some speed limits that edge df does not have
 
 #%%
-#%%
-
-import os
-import matplotlib.pyplot as plt
-from matplotlib.lines import Line2D
-import contextily as ctx
-
-output_folder = r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats\AT_network_alignment\maps_intersection"
-os.makedirs(output_folder, exist_ok=True)
-
-for i in match_false_ATgeom.AT_OBJECTID.unique():
-    # Select rows
-    gdf1 = match_false_ATgeom[match_false_ATgeom['AT_OBJECTID'] == i]
-    gdf2 = match_false_edgesgeom[match_false_edgesgeom['AT_OBJECTID'] == i]
-
-    match_True_ATgeom = akl_speedlimits_matched[akl_speedlimits_matched['match_correct'] == True] 
-    match_True_edgesgeom = match_True_ATgeom.set_geometry('geom_wkt').set_crs(epsg=2193)  
-    gdf4 = match_True_edgesgeom[match_True_edgesgeom['AT_OBJECTID'] == i]
-
-    # Plot
-    fig, ax = plt.subplots(figsize=(10, 10))
-    gdf1.plot(ax=ax, color='red', marker='o', linewidth=8)
-    gdf2.plot(ax=ax, color='blue', marker='x', linewidth=4)
-    gdf4.plot(ax=ax, color='green', marker='x', linewidth=4)
-
-    # Annotate intersection lengths for gdf1
-    for idx, row in gdf1.iterrows():
-        x, y = row['geom_wkt'].centroid.x, row['geom_wkt'].centroid.y
-        ax.text(x, y, f"{row['intersection_length']:.1f}", color='black', fontsize=10, ha='center')
-
-    # Add basemap (convert to Web Mercator for contextily)
-    gdf1_web = gdf1.to_crs(epsg=3857)
-    ax.set_aspect('equal')
-    ctx.add_basemap(ax, crs=gdf1_web.crs.to_string(), source=ctx.providers.CartoDB.Positron)
-
-    # Custom legend
-    legend_elements = [
-        Line2D([0], [0], marker='o', color='red', label='ATgeom', markersize=10, linestyle=''),
-        Line2D([0], [0], marker='x', color='blue', label='Edgesgeom - false', markersize=10, linestyle=''),
-        Line2D([0], [0], marker='x', color='green', label='Edgesgeom - true', markersize=10, linestyle=''),
-    ]
-    ax.legend(handles=legend_elements, loc='best')
-
-    ax.set_title(f"Comparison of ATgeom and Edgesgeom - {i}")
-
-    # Save figure
-    output_path = os.path.join(output_folder, f"comparison_AT_OBJECTID_{i}.png")
-    plt.savefig(output_path, dpi=300, bbox_inches='tight')
-    plt.close(fig)  # free memory
-
-
-
 #%% but what about those AT segments where the roadname does not match? would a wider sjoin.nearest theshold help? 
 # no because it would only assign the nearest road
 
@@ -633,62 +638,11 @@ match_false_edgesgeom['intersection_length_buffered'].unique()
 
 
 
-#%%
-import os
-import matplotlib.pyplot as plt
-
-output_folder = r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats\AT_network_alignment\maps_intersection"
-os.makedirs(output_folder, exist_ok=True)
-
-for i in match_false_ATgeom.AT_OBJECTID.unique():
-    # Select rows
-    gdf1 = match_false_ATgeom[match_false_ATgeom['AT_OBJECTID'] == i]
-    gdf2 = match_false_edgesgeom[match_false_edgesgeom['AT_OBJECTID'] == i]
-    match_True_ATgeom = akl_speedlimits_matched[akl_speedlimits_matched['match_correct'] == True] 
-    match_True_edgesgeom = match_True_ATgeom.set_geometry('geom_wkt')
-    match_True_edgesgeom = match_True_edgesgeom.set_crs(epsg=2193)  
-    gdf3 = match_True_edgesgeom[match_True_edgesgeom['AT_OBJECTID'] == i]
-
-    # Transform to Web Mercator
-    gdf1 = gdf1.to_crs(epsg=3857)
-    gdf2 = gdf2.to_crs(epsg=3857)
-    gdf3 = gdf3.to_crs(epsg=3857)
-
-    # Plot with wider figure for table
-    fig, ax = plt.subplots(figsize=(14, 6))  # wider to fit table
-
-    # Plot GeoDataFrames
-    gdf1.plot(ax=ax, color='red', marker='o', label='ATgeom', linewidth=8)
-    gdf2.plot(ax=ax, color='blue', marker='x', label='Edgesgeom - false', linewidth=4)
-    gdf3.plot(ax=ax, color='green', marker='x', label='Edgesgeom - true', linewidth=4)
-
-    # Add basemap
-    ax.set_aspect('equal')
-    ctx.add_basemap(ax, crs=gdf1.crs.to_string(), source=ctx.providers.CartoDB.Positron)
-    ax.legend()
-    ax.set_title(f"Comparison of ATgeom and Edgesgeom - {i}")
-
-    # Create a table of gdf2 attributes based on edge_id
-    table_data = gdf2[['edge_id', 'intersection_length_buffered']].copy()
-    table_data.reset_index(drop=True, inplace=True)
-    
-    # Add table to the right of the plot
-    table_ax = fig.add_axes([0.75, 0.1, 0.2, 0.8])  # [left, bottom, width, height]
-    table_ax.axis('off')
-    table_ax.table(cellText=table_data.values,
-                   colLabels=table_data.columns,
-                   cellLoc='center',
-                   loc='center')
-
-    # Save figure
-    output_path = os.path.join(output_folder, f"comparison_AT_OBJECTID_{i}.png")
-    plt.savefig(output_path, dpi=150, bbox_inches='tight')
-    plt.close(fig)
-
 
 #%% add info for gdf3
 match_false_edgesgeom
 buffer_size = 0.1  # meters, adjust as needed
+akl_speedlimits_matched["geom_wkt"] = akl_speedlimits_matched["geom_wkt"].apply(wkt.loads)
 akl_speedlimits_matched['intersection_length_buffered'] = akl_speedlimits_matched.apply(
     lambda row: row['AT_geometry'].buffer(buffer_size).intersection(row['geom_wkt'].buffer(buffer_size)).length, axis=1
 )
@@ -698,7 +652,7 @@ akl_speedlimits_matched['intersection_length_buffered'].unique()
 import os
 import matplotlib.pyplot as plt
 
-output_folder = r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats\AT_network_alignment\maps_intersection"
+output_folder = r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats\AT_network_alignment\maps_intersection_osmid"
 os.makedirs(output_folder, exist_ok=True)
 
 for i in match_false_ATgeom.AT_OBJECTID.unique():
@@ -730,12 +684,12 @@ for i in match_false_ATgeom.AT_OBJECTID.unique():
     ax.set_title(f"Comparison of ATgeom and Edgesgeom - {i}")
 
     # Prepare table for gdf2 (edges match False), rounding values to 2 decimals
-    table_data2 = gdf2[['edge_id', 'intersection_length_buffered']].copy()
+    table_data2 = gdf2[['osmid', 'intersection_length_buffered']].copy()
     table_data2['intersection_length_buffered'] = table_data2['intersection_length_buffered'].round(2)
     table_data2.reset_index(drop=True, inplace=True)
 
     # Prepare table for gdf3 (edges match True), rounding values to 2 decimals
-    table_data3 = gdf3[['edge_id', 'intersection_length_buffered']].copy()
+    table_data3 = gdf3[['osmid', 'intersection_length_buffered']].copy()
     table_data3['intersection_length_buffered'] = table_data3['intersection_length_buffered'].round(2)
     table_data3.reset_index(drop=True, inplace=True)
 
@@ -747,7 +701,7 @@ for i in match_false_ATgeom.AT_OBJECTID.unique():
                         colLabels=table_data2.columns,
                         cellLoc='center',
                         loc='center')
-        table_ax2.set_title("gdf2: Edge match False", fontweight='bold')
+        table_ax2.set_title("gdf2: osmid match False", fontweight='bold')
 
     # Table for gdf3 (Edges match True)
     if len(table_data3) > 0:
@@ -757,7 +711,7 @@ for i in match_false_ATgeom.AT_OBJECTID.unique():
                         colLabels=table_data3.columns,
                         cellLoc='center',
                         loc='center')
-        table_ax3.set_title("gdf3: Edge match True", fontweight='bold')
+        table_ax3.set_title("gdf3: osmid match True", fontweight='bold')
 
 
     # Save figure
@@ -780,7 +734,7 @@ for i in match_false_ATgeom.AT_OBJECTID.unique():
 # 6902 - 25m 
 # 6630 - 16 and 60m intersect
 # 14524 - 56m
-# 14523 - 11m intersect
+# 14523 - 11m intersect - SAME FOR OSMID
 
 # 733 visual intersection but length is 0
 # 6490 edge of a roundabout, no intersection, but clearly same roundabout - length 0m
@@ -796,8 +750,8 @@ akl_speedlimits_matched_final = akl_speedlimits_matched[
 akl_speedlimits_matched_final.head()
 
 #%% export this
-akl_speedlimits_matched_final['geom_wkt'] = akl_speedlimits_matched_final['geom_wkt'].apply(lambda g: g.wkt if g is not None else None)
-akl_speedlimits_matched_final.to_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats/akl_speedlimits_edgesAssigned.parquet")
+#akl_speedlimits_matched_final['geom_wkt'] = akl_speedlimits_matched_final['geom_wkt'].apply(lambda g: g.wkt if g is not None else None)
+akl_speedlimits_matched_final.to_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final/akl_speedlimits_edgesAssigned_osmid.parquet")
 
 
 
@@ -815,7 +769,7 @@ TomTom_Ranui_matched['match_correct'] = np.where(
 )
 
 match_percent = TomTom_Ranui_matched['match_correct'].value_counts(normalize=True) * 100
-print(match_percent) # only 11% are false
+print(match_percent) # only 12% are false
 
 
 #%%
@@ -857,7 +811,7 @@ TT_match_false_edgesgeom[['TT_Id', 'match_correct', 'TT_StreetName', 'name']] # 
 import os
 import matplotlib.pyplot as plt
 
-output_folder = r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats\TT_network_alignment\maps_intersection"
+output_folder = r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats\TT_network_alignment\maps_intersection_osmid"
 os.makedirs(output_folder, exist_ok=True)
 
 print(match_false_TTgeom.match_correct.unique()) # only making these maps for network alignmnet that are seemingly incorrect
@@ -894,12 +848,12 @@ for i in match_false_TTgeom.TT_Id.unique():
     ax.set_title(f"Comparison of TTgeom and Edgesgeom - {i}")
 
     # Prepare table for gdf2 (edges match False), rounding values to 2 decimals
-    table_data2 = gdf2[['edge_id', 'intersection_length_buffered']].copy()
+    table_data2 = gdf2[['osmid', 'intersection_length_buffered']].copy()
     table_data2['intersection_length_buffered'] = table_data2['intersection_length_buffered'].round(2)
     table_data2.reset_index(drop=True, inplace=True)
 
     # Prepare table for gdf3 (edges match True), rounding values to 2 decimals
-    table_data3 = gdf3[['edge_id', 'intersection_length_buffered']].copy()
+    table_data3 = gdf3[['osmid', 'intersection_length_buffered']].copy()
     table_data3['intersection_length_buffered'] = table_data3['intersection_length_buffered'].round(2)
     table_data3.reset_index(drop=True, inplace=True)
 
@@ -911,7 +865,7 @@ for i in match_false_TTgeom.TT_Id.unique():
                         colLabels=table_data2.columns,
                         cellLoc='center',
                         loc='center')
-        table_ax2.set_title("gdf2: Edge match False", fontweight='bold')
+        table_ax2.set_title("gdf2: osmid match False", fontweight='bold')
 
     # Table for gdf3 (Edges match True)
     if len(table_data3) > 0:
@@ -921,7 +875,7 @@ for i in match_false_TTgeom.TT_Id.unique():
                         colLabels=table_data3.columns,
                         cellLoc='center',
                         loc='center')
-        table_ax3.set_title("gdf3: Edge match True", fontweight='bold')
+        table_ax3.set_title("gdf3: osmid match True", fontweight='bold')
 
 
     # Save figure
@@ -929,95 +883,6 @@ for i in match_false_TTgeom.TT_Id.unique():
     plt.savefig(output_path, dpi=150, bbox_inches='tight')
     plt.close(fig)
 
-#%% looks like some of the rtue matches are actually false?
-# 34482
-# must have mnixed uzp true and false in code
-
-#%% look at the True assignments
-import os
-import matplotlib.pyplot as plt
-
-output_folder = r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats\TT_network_alignment\maps_True"
-os.makedirs(output_folder, exist_ok=True)
-
-
-match_true_TTgeom = TomTom_Ranui_matched[TomTom_Ranui_matched['match_correct']== True] 
-TT_match_true_edgesgeom = match_true_TTgeom.set_geometry('geom_wkt')
-TT_match_true_edgesgeom = TT_match_true_edgesgeom.set_crs(epsg=2193) 
-print(TT_match_true_edgesgeom.geometry)
-print(match_true_TTgeom.geometry)
-
-
-print(match_true_TTgeom.match_correct.unique()) # only making these maps for network alignmnet that are seemingly incorrect
-
-for i in match_true_TTgeom.TT_Id.unique():
-    # Select rows
-    gdf1 = match_true_TTgeom[match_true_TTgeom['TT_Id'] == i]
-    gdf2 = TT_match_true_edgesgeom[TT_match_true_edgesgeom['TT_Id'] == i]
-
-    #match_True_TTgeom = TomTom_Ranui_matched[TomTom_Ranui_matched['match_correct'] == True] 
-    #match_True_edgesgeom = match_True_TTgeom.set_geometry('geom_wkt') # why set this to the edges geom?
-    #match_True_edgesgeom = match_True_edgesgeom.set_crs(epsg=2193)  
-    #gdf3 = match_True_edgesgeom[match_True_edgesgeom['TT_Id'] == i]
-    #gdf3 = match_True_TTgeom[match_True_TTgeom['TT_Id'] == i]
-
-
-    # Transform to Web Mercator
-    gdf1 = gdf1.to_crs(epsg=3857)
-    gdf2 = gdf2.to_crs(epsg=3857)
-    #gdf3 = gdf3.to_crs(epsg=3857)
-
-    # Plot with wider figure for two tables
-    fig, ax = plt.subplots(figsize=(18, 6))  # wider to fit both tables
-
-    # Plot GeoDataFrames
-    gdf1.plot(ax=ax, color='red', marker='o', label='TTgeom', linewidth=8)
-    #gdf2.plot(ax=ax, color='blue', marker='x', label='Edgesgeom - false', linewidth=4)
-    #gdf3.plot(ax=ax, color='green', marker='x', label='Edgesgeom - true', linewidth=4)
-    gdf2.plot(ax=ax, color='green', marker='x', label='Edgesgeom - true', linewidth=4)
-
-
-    # Add basemap
-    ax.set_aspect('equal')
-    ctx.add_basemap(ax, crs=gdf1.crs.to_string(), source=ctx.providers.CartoDB.Positron)
-    ax.legend()
-    ax.set_title(f"Comparison of TTgeom and Edgesgeom - {i}")
-
-    # Prepare table for gdf2 (edges match False), rounding values to 2 decimals
-    table_data2 = gdf2[['edge_id', 'intersection_length_buffered']].copy()
-    table_data2['intersection_length_buffered'] = table_data2['intersection_length_buffered'].round(2)
-    table_data2.reset_index(drop=True, inplace=True)
-
-    # Prepare table for gdf3 (edges match True), rounding values to 2 decimals
-    #table_data3 = gdf3[['edge_id', 'intersection_length_buffered']].copy()
-    #table_data3['intersection_length_buffered'] = table_data3['intersection_length_buffered'].round(2)
-    #table_data3.reset_index(drop=True, inplace=True)
-
-    # Table for gdf2 (Edges match False)
-    if len(table_data2) > 0:
-        table_ax2 = fig.add_axes([0.7, 0.55, 0.25, 0.35])
-        table_ax2.axis('off')
-        table_ax2.table(cellText=table_data2.values,
-                        colLabels=table_data2.columns,
-                        cellLoc='center',
-                        loc='center')
-        table_ax2.set_title("gdf2: Edge match False", fontweight='bold')
-
-    # Table for gdf3 (Edges match True)
-    #if len(table_data3) > 0:
-    #    table_ax3 = fig.add_axes([0.7, 0.1, 0.25, 0.35])
-    #    table_ax3.axis('off')
-    #    table_ax3.table(cellText=table_data3.values,
-    #                    colLabels=table_data3.columns,
-    #                    cellLoc='center',
-    #                    loc='center')
-    #    table_ax3.set_title("gdf3: Edge match True", fontweight='bold')
-
-
-    # Save figure
-    output_path = os.path.join(output_folder, f"comparison_TT_Id_{i}.png")
-    plt.savefig(output_path, dpi=150, bbox_inches='tight')
-    plt.close(fig)
 
 #%% true and length of intersection can be 0
 # correct false usually have a instersection of under 1.31m
@@ -1039,13 +904,13 @@ TomTom_Ranui_matched_final.head()
 
 #%% export this
 TomTom_Ranui_matched_final['geom_wkt'] = TomTom_Ranui_matched_final['geom_wkt'].apply(lambda g: g.wkt if g is not None else None)
-TomTom_Ranui_matched_final.to_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats/TomTom_edgesAssigned.parquet")
+TomTom_Ranui_matched_final.to_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final/TomTom_edgesAssigned_osmid.parquet")
 
 
 #%% get median speed per edge
 TomTom_Ranui_matched_final_counts = (
     TomTom_Ranui_matched_final
-    .groupby("edge_id")["TT_Id"]
+    .groupby("osmid")["TT_Id"]
     .nunique()
     .reset_index(name="unique_TT_Id_count")
 )
@@ -1068,7 +933,7 @@ print(TomTom_Ranui.TT_Length.std()) # 48m!
 #%% what about AT segments
 akl_speedlimits_matched_final_counts = (
     akl_speedlimits_matched_final
-    .groupby("edge_id")["AT_OBJECTID"]
+    .groupby("osmid")["AT_OBJECTID"]
     .nunique()
     .reset_index(name="unique_AT_OBJECTID_count")
 )
@@ -1086,14 +951,14 @@ akl_speedlimits_matched_final # AT_ns_speed_limit is the column of interest
 akl_more_than_one = akl_speedlimits_matched_final_counts[
     akl_speedlimits_matched_final_counts["unique_AT_OBJECTID_count"] > 1
 ]
-akl_more_than_one_id = akl_more_than_one.edge_id.unique()
+akl_more_than_one_id = akl_more_than_one.osmid.unique()
 
-akl_more_than_one_id_df = akl_speedlimits_matched_final[akl_speedlimits_matched_final['edge_id'].isin(akl_more_than_one_id)]
+akl_more_than_one_id_df = akl_speedlimits_matched_final[akl_speedlimits_matched_final['osmid'].isin(akl_more_than_one_id)]
 
-# For each edge_id, check if all AT_ns_speed_limit values are the same
+# For each osmid, check if all AT_ns_speed_limit values are the same
 check_speed_limits = (
     akl_more_than_one_id_df
-    .groupby("edge_id")["AT_ns_speed_limit"]
+    .groupby("osmid")["AT_ns_speed_limit"]
     .nunique()
     .reset_index(name="unique_speed_limit_count")
 )
@@ -1103,14 +968,13 @@ check_speed_limits["same_speed_limit"] = check_speed_limits["unique_speed_limit_
 check_speed_limits # some have different speed limits, this is problematic
 
 #%%
-check_speed_limits_id_same_l = check_speed_limits[check_speed_limits['same_speed_limit']==True].edge_id.unique()
+check_speed_limits_id_same_l = check_speed_limits[check_speed_limits['same_speed_limit']==True].osmid.unique()
 check_speed_limits_id_same_l # can drop one of the duplicates as speed is the same
 #%%
-check_speed_limits_id_diff_l = check_speed_limits[check_speed_limits['same_speed_limit']==False].edge_id.unique()
-check_speed_limits_id_diff_l
+check_speed_limits_id_diff_l = check_speed_limits[check_speed_limits['same_speed_limit']==False].osmid.unique()
 
-check_speed_limits_id_diff_df = akl_speedlimits_matched_final[akl_speedlimits_matched_final['edge_id'].isin(check_speed_limits_id_diff_l)]
-check_speed_limits_id_diff_df = check_speed_limits_id_diff_df.sort_values("edge_id")
+check_speed_limits_id_diff_df = akl_speedlimits_matched_final[akl_speedlimits_matched_final['osmid'].isin(check_speed_limits_id_diff_l)]
+check_speed_limits_id_diff_df = check_speed_limits_id_diff_df.sort_values("osmid")
 check_speed_limits_id_diff_df
 # ok, only difference is 50 vs 'Variable 40 to 50'
 # 
@@ -1133,9 +997,9 @@ object_ids_to_remove = check_speed_limits_id_diff_df.loc[check_speed_limits_id_d
 
 # ---- 1. Handle edge_id duplicates by keeping first ----
 akl_speedlimits_matched_final_final = pd.concat([
-    akl_speedlimits_matched_final[~akl_speedlimits_matched_final['edge_id'].isin(edge_ids_to_simplify)],
-    akl_speedlimits_matched_final[akl_speedlimits_matched_final['edge_id'].isin(edge_ids_to_simplify)]
-        .drop_duplicates('edge_id', keep='first')
+    akl_speedlimits_matched_final[~akl_speedlimits_matched_final['osmid'].isin(edge_ids_to_simplify)],
+    akl_speedlimits_matched_final[akl_speedlimits_matched_final['osmid'].isin(edge_ids_to_simplify)]
+        .drop_duplicates('osmid', keep='first')
 ])
 
 # ---- 2. Remove rows by AT_OBJECTID ----
@@ -1143,9 +1007,9 @@ akl_speedlimits_matched_final_final = akl_speedlimits_matched_final_final[
     ~akl_speedlimits_matched_final_final['AT_OBJECTID'].isin(object_ids_to_remove)
 ]
 #%%
-print(len(akl_speedlimits_matched_final_final) == akl_speedlimits_matched_final_final.edge_id.nunique())
+print(len(akl_speedlimits_matched_final_final) == akl_speedlimits_matched_final_final.osmid.nunique())
 #%% export 
-akl_speedlimits_matched_final_final.to_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats/akl_speedlimits_edgesAssigned.parquet")
+akl_speedlimits_matched_final_final.to_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final/akl_speedlimits_edgesAssigned_osmid.parquet")
 # only interested in edge_id and AT_ns_speed_limit
 
 
@@ -1157,62 +1021,11 @@ TomTom_Ranui_matched_final.head()
 # left side (edges network, master) has unique edge_id, right side (TomTom) has edge_id duplicates
 # left joing because we only want data for edges in Ranui
 
-#%% might be different for each hourly df, so get edge_id by hour first and then create one master TomTom df
-akl_0_16_00 = gpd.read_file(r"d:\Paper2\data\TomTom_AKL\jobs_6954152_results_akl.shapefile\akl_0_16_00-17_00_3.dbf")  # uses the .dbf internally for attributes
-
-#%% reduce columns to columns of interest only
-# akl_0_16_00
-#Id - Value used for linking the additional DBF files per time set to the Shapefile
-#AvgSp - The arithmetic average speed for this time period (kph)
-#HvgSp - The harmonic average speed for this time period (kph)
-#MedSp - The median speed for this time period (kph)
-#SdSp - The standard deviation of the speed for this time period
-#Hits - The number of measurements used for calculation
-
-TomTom_s_cols_to_keep = ['Id', 'AvgSp', 'HvgSp', 'MedSp', 'SdSp', 'Hits']
-TomTom_s_cols_to_keep_prefixed = [f"CS4_{item}" for item in TomTom_s_cols_to_keep]
-akl_0_16_00 = akl_0_16_00[TomTom_s_cols_to_keep_prefixed]
-akl_0_16_00.columns
-
-#%%
-print(TomTom_Ranui_matched_final.columns)
-TomTom_e_cols_to_keep = ['TT_Id', 'TT_Length', 'TT_SpeedLimit', 'TT_StreetName', 'TT_geometry', 'geom_wkt', 'edge_id', 'dist_to_master']
-TomTom_Ranui_matched_final = TomTom_Ranui_matched_final[TomTom_e_cols_to_keep]
-
-#%% 
-print(len(TomTom_Ranui_matched_final) == TomTom_Ranui_matched_final.TT_Id.nunique())
-# false, aka not the same length?!
-print(len(TomTom_Ranui_matched_final)) # 694
-print(TomTom_Ranui_matched_final.TT_Id.nunique()) # 250
-print(TomTom_Ranui_matched_final.edge_id.nunique()) # 148
-TomTom_Ranui_matched_final.groupby(["TT_Id", "edge_id"]).ngroups # same as length of df
-# same TT_Id assigned to multiple edge id
-# must keep all TT_id for now
-# work through TT_id dfs by hour, cannot combined them all/ caclulate means first before combining them all
-
-#%% many to one join
-print(len(TomTom_Ranui_matched_final))
-TomTom_Ranui_matched_final_akl_0_16_00 = TomTom_Ranui_matched_final.merge(akl_0_16_00, left_on='TT_Id', right_on= 'CS4_Id', how='left')
-print(len(TomTom_Ranui_matched_final_akl_0_16_00)) # should be the same as before, yes
-TomTom_Ranui_matched_final_akl_0_16_00.head()
-
-#%% now calculate averages per edge_id, then drop duplicate edge ids and only keep the columns with median speeds
-# information of interest now: edge_id and the speed values
-
-#TomTom_s_cols_to_keep_prefixed # cols to median
-TomTom_Ranui_matched_final_akl_0_16_00_medianedge = TomTom_Ranui_matched_final_akl_0_16_00.groupby("edge_id")[TomTom_s_cols_to_keep_prefixed].median().reset_index()
-TomTom_Ranui_matched_final_akl_0_16_00_medianedge.columns = [col if col == "edge_id" else "me_1617_" + col for col in TomTom_Ranui_matched_final_akl_0_16_00_medianedge.columns]
-
-TomTom_Ranui_matched_final_akl_0_16_00_medianedge
-#%% export this
-TomTom_Ranui_matched_final_akl_0_16_00_medianedge.to_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats/TomTom_Ranui_matched_akl_0_16_00_medianedge.parquet", index=False)
 
 
-
-
-#%% now do this for every hour 
-akl_7 = gpd.read_file(r"d:\Paper2\data\TomTom_AKL\jobs_6954152_results_akl.shapefile\akl_0_7_00-8_00_0.dbf")  # uses the .dbf internally for attributes
-akl_7.columns
+#%% restarted kernel so load data again
+input_path = r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final\TomTom_edgesAssigned_osmid.parquet"
+TomTom_Ranui_matched_final = gpd.read_parquet(input_path)
 
 #%% 
 def get_TomTom_SpeedOnEdges(network_df, speed_df, right_merge_on, time_hour, hour_prefix, outputname):
@@ -1226,15 +1039,57 @@ def get_TomTom_SpeedOnEdges(network_df, speed_df, right_merge_on, time_hour, hou
     network_df_speed = network_df.merge(speed_df, left_on='TT_Id', right_on= right_merge_on, how='left')
     print(len(network_df_speed) == len(network_df)) # should be the same as before, yes
 
-    # now calculate averages per edge_id, then drop duplicate edge ids and only keep the columns with median speeds
-    # information of interest now: edge_id and the speed values
-    network_df_speed_medianedge = network_df_speed.groupby("edge_id")[TomTom_s_cols_to_keep_prefixed].median().reset_index()
-    network_df_speed_medianedge.columns = [col if col == "edge_id" else f"me_{time_hour}_" + col for col in network_df_speed_medianedge.columns]
+    # now calculate averages per osmid, then drop duplicate edge ids and only keep the columns with median speeds
+    # information of interest now: osmid and the speed values
+    network_df_speed_medianedge = network_df_speed.groupby("osmid")[TomTom_s_cols_to_keep_prefixed].median().reset_index()
+    network_df_speed_medianedge.columns = [col if col == "osmid" else f"me_{time_hour}_" + col for col in network_df_speed_medianedge.columns]
 
     # export this
-    network_df_speed_medianedge.to_parquet(fr"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats/TomTom_Ranui_matched_{outputname}_medianedge.parquet", index=False)
+    network_df_speed_medianedge.to_parquet(fr"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final/TomTom_Ranui_matched_{outputname}_medianosmid.parquet", index=False)
 
     return(network_df_speed_medianedge)
+
+#%% might be different for each hourly df, so get edge_id by hour first and then create one master TomTom df
+import geopandas as gpd
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+base = Path(r"D:\paper2\Data\extraData\jobs_6954152_results_akl.shapefile")
+# data must be on local drive, kernel crashes otherwise
+
+files = [
+    "akl_0_7_00-8_00_0.dbf",
+    "akl_0_8_00-9_00_1.dbf",
+    "akl_0_12_00-13_00_2.dbf",
+    "akl_0_16_00-17_00_3.dbf",
+    "akl_0_17_00-18_00_4.dbf",
+    "akl_0_20_00-21_00_5.dbf"
+]
+
+paths = [base / f for f in files]
+
+def read_file(path):
+    return gpd.read_file(path)
+
+# threaded parallel read
+with ThreadPoolExecutor() as executor:
+    results = list(executor.map(read_file, paths))
+
+# unpack if needed
+akl_7, akl_8, akl_12, akl_16, akl_17, akl_20 = results
+
+
+#%% reduce columns to columns of interest only
+#Id - Value used for linking the additional DBF files per time set to the Shapefile
+#AvgSp - The arithmetic average speed for this time period (kph)
+#HvgSp - The harmonic average speed for this time period (kph)
+#MedSp - The median speed for this time period (kph)
+#SdSp - The standard deviation of the speed for this time period
+#Hits - The number of measurements used for calculation
+
+
+#%% now do this for every hour 
+akl_7.columns
 
 #%%
 TomTom_Ranui_matched_final_akl_7_medianedge = get_TomTom_SpeedOnEdges(
@@ -1248,7 +1103,6 @@ TomTom_Ranui_matched_final_akl_7_medianedge = get_TomTom_SpeedOnEdges(
 TomTom_Ranui_matched_final_akl_7_medianedge
 
 #%%
-akl_8 = gpd.read_file(r"d:\Paper2\data\TomTom_AKL\jobs_6954152_results_akl.shapefile\akl_0_8_00-9_00_1.dbf")  # uses the .dbf internally for attributes
 akl_8.columns
 
 #%%
@@ -1263,7 +1117,6 @@ TomTom_Ranui_matched_final_akl_8_medianedge = get_TomTom_SpeedOnEdges(
 TomTom_Ranui_matched_final_akl_8_medianedge
 
 #%%
-akl_12 = gpd.read_file(r"d:\Paper2\data\TomTom_AKL\jobs_6954152_results_akl.shapefile\akl_0_12_00-13_00_2.dbf")  # uses the .dbf internally for attributes
 akl_12.columns
 
 #%%
@@ -1277,10 +1130,20 @@ TomTom_Ranui_matched_final_akl_12_medianedge = get_TomTom_SpeedOnEdges(
 )
 TomTom_Ranui_matched_final_akl_12_medianedge
 
-
+#%%
+akl_16.columns
+#%%
+TomTom_Ranui_matched_final_akl_16_medianedge = get_TomTom_SpeedOnEdges(
+    network_df= TomTom_Ranui_matched_final,
+    speed_df = akl_16,
+    right_merge_on= 'CS4_Id',
+    hour_prefix= 'CS4',
+    time_hour='16_17',
+    outputname = 'akl_16_17'
+)
+TomTom_Ranui_matched_final_akl_16_medianedge
 
 #%%
-akl_17 = gpd.read_file(r"d:\Paper2\data\TomTom_AKL\jobs_6954152_results_akl.shapefile\akl_0_17_00-18_00_4.dbf")  # uses the .dbf internally for attributes
 akl_17.columns
 #%%
 TomTom_Ranui_matched_final_akl_17_medianedge = get_TomTom_SpeedOnEdges(
@@ -1294,7 +1157,6 @@ TomTom_Ranui_matched_final_akl_17_medianedge = get_TomTom_SpeedOnEdges(
 TomTom_Ranui_matched_final_akl_17_medianedge
 
 #%%
-akl_20 = gpd.read_file(r"d:\Paper2\data\TomTom_AKL\jobs_6954152_results_akl.shapefile\akl_0_20_00-21_00_5.dbf")  # uses the .dbf internally for attributes
 akl_20.columns
 #%%
 TomTom_Ranui_matched_final_akl_20_medianedge = get_TomTom_SpeedOnEdges(
@@ -1307,21 +1169,23 @@ TomTom_Ranui_matched_final_akl_20_medianedge = get_TomTom_SpeedOnEdges(
 )
 TomTom_Ranui_matched_final_akl_20_medianedge
 
+
+
+
 #%% now joing all hours to one df, because we do have unique edge ids
 from functools import reduce
 
 TomTom_speedsedges_l = [TomTom_Ranui_matched_final_akl_7_medianedge, 
                         TomTom_Ranui_matched_final_akl_8_medianedge, 
                         TomTom_Ranui_matched_final_akl_12_medianedge,
-                        TomTom_Ranui_matched_final_akl_0_16_00_medianedge, 
+                        TomTom_Ranui_matched_final_akl_16_medianedge, 
                         TomTom_Ranui_matched_final_akl_17_medianedge, 
                         TomTom_Ranui_matched_final_akl_20_medianedge]
 
-TomTom_speedsedges_final = reduce(lambda left, right: left.merge(right, on="edge_id"), TomTom_speedsedges_l)
-
+TomTom_speedsedges_final = reduce(lambda left, right: left.merge(right, on="osmid"), TomTom_speedsedges_l)
 TomTom_speedsedges_final
 #%%
-TomTom_speedsedges_final.to_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats/TomTom_Ranui_matched_alltimes_medianedge.parquet", index=False)
+TomTom_speedsedges_final.to_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final/TomTom_Ranui_matched_alltimes_medianedge_osmid.parquet", index=False)
 
 
 
@@ -1334,23 +1198,55 @@ import pandas as pd
 
 # Read TomTom median edge speeds
 TomTom_speedsedges_final = pd.read_parquet(
-    r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats\TomTom_Ranui_matched_alltimes_medianedge.parquet"
+    r"\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final/TomTom_Ranui_matched_alltimes_medianedge_osmid.parquet"
 )
 
 # Read Auckland speed limits
 akl_speedlimits_matched_final_final = pd.read_parquet(
-    r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats\akl_speedlimits_edgesAssigned.parquet"
+    r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final/akl_speedlimits_edgesAssigned_osmid.parquet"
 )
 
-# Read average speeds by osmid
-avg_speed_by_osmid_final = pd.read_parquet(
-    r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats\avg_speed_by_osmid_final.parquet"
+#%%  Read  speeds by osmid
+import pandas as gpd
+
+input_path = r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final\ranui_speed_shortestpathedges_speedOnOsmid.parquet"
+speedOnOsmid_df = pd.read_parquet(input_path)
+speedOnOsmid_df # havem't calculated medians yet
+
+#%% want median speed on osmid by uid and hour_origin, not taking day of week into account yet
+median_speed_u = (
+    speedOnOsmid_df
+    .groupby(['osmid', 'uid', 'hour_origin'], as_index=False)
+    .agg(
+        u_median_speed_kmh_onOSMID=('speed_kmh', 'median'),
+        u_mean_speed_kmh_onOSMID=('speed_kmh', 'mean'),
+        u_min_speed_kmh_onOSMID=('speed_kmh', 'min'),
+        u_max_speed_kmh_onOSMID=('speed_kmh', 'max'),
+        u_std_speed_kmh_onOSMID=('speed_kmh', 'std')
+    )
 )
 
-# Read average speeds by user
-u_avg_speed_by_uid_lookup = pd.read_parquet(
-    r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats\u_avg_speed_by_uid_lookup.parquet"
+median_speed_u
+
+#%%
+median_speed_all = (
+    speedOnOsmid_df
+    .groupby(['osmid', 'hour_origin'], as_index=False)
+    .agg(
+        all_median_speed_kmh_onOSMID=('speed_kmh', 'median'),
+        all_mean_speed_kmh_onOSMID=('speed_kmh', 'mean'),
+        all_min_speed_kmh_onOSMID=('speed_kmh', 'min'),
+        all_max_speed_kmh_onOSMID=('speed_kmh', 'max'),
+        all_std_speed_kmh_onOSMID=('speed_kmh', 'std')
+    )
 )
+
+median_speed_all
+
+#%% merge the auser info to the all, many to many
+median_speed_osmid = median_speed_all.merge(median_speed_u, on = ['osmid', 'hour_origin'], how='outer')
+median_speed_osmid
+#%% can do the same for all or for other things like acceleration etc
 
 #%% look at shortest path to add synthetic trajectories on to
 #%% look at one for now
