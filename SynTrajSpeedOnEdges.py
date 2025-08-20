@@ -1031,3 +1031,178 @@ print(len(akl_speedlimits_matched_final_final) == akl_speedlimits_matched_final_
 #%% export 
 akl_speedlimits_matched_final_final.to_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats/akl_speedlimits_edgesAssigned.parquet")
 # only interested in edge_id and AT_ns_speed_limit
+
+
+#### TomTom ####
+#%% add speed data to TomTom network and clean up edges as needed
+TomTom_Ranui_matched_final.head()
+# multiple copies of the same edge_id 
+# allow joins to all --> one to many
+# left side (edges network, master) has unique edge_id, right side (TomTom) has edge_id duplicates
+# left joing because we only want data for edges in Ranui
+
+#%% might be different for each hourly df, so get edge_id by hour first and then create one master TomTom df
+akl_0_16_00 = gpd.read_file(r"d:\Paper2\data\TomTom_AKL\jobs_6954152_results_akl.shapefile\akl_0_16_00-17_00_3.dbf")  # uses the .dbf internally for attributes
+
+#%% reduce columns to columns of interest only
+# akl_0_16_00
+#Id - Value used for linking the additional DBF files per time set to the Shapefile
+#AvgSp - The arithmetic average speed for this time period (kph)
+#HvgSp - The harmonic average speed for this time period (kph)
+#MedSp - The median speed for this time period (kph)
+#SdSp - The standard deviation of the speed for this time period
+#Hits - The number of measurements used for calculation
+
+TomTom_s_cols_to_keep = ['Id', 'AvgSp', 'HvgSp', 'MedSp', 'SdSp', 'Hits']
+TomTom_s_cols_to_keep_prefixed = [f"CS4_{item}" for item in TomTom_s_cols_to_keep]
+akl_0_16_00 = akl_0_16_00[TomTom_s_cols_to_keep_prefixed]
+akl_0_16_00.columns
+
+#%%
+print(TomTom_Ranui_matched_final.columns)
+TomTom_e_cols_to_keep = ['TT_Id', 'TT_Length', 'TT_SpeedLimit', 'TT_StreetName', 'TT_geometry', 'geom_wkt', 'edge_id', 'dist_to_master']
+TomTom_Ranui_matched_final = TomTom_Ranui_matched_final[TomTom_e_cols_to_keep]
+
+#%% 
+print(len(TomTom_Ranui_matched_final) == TomTom_Ranui_matched_final.TT_Id.nunique())
+# false, aka not the same length?!
+print(len(TomTom_Ranui_matched_final)) # 694
+print(TomTom_Ranui_matched_final.TT_Id.nunique()) # 250
+print(TomTom_Ranui_matched_final.edge_id.nunique()) # 148
+TomTom_Ranui_matched_final.groupby(["TT_Id", "edge_id"]).ngroups # same as length of df
+# same TT_Id assigned to multiple edge id
+# must keep all TT_id for now
+# work through TT_id dfs by hour, cannot combined them all/ caclulate means first before combining them all
+
+#%% many to one join
+print(len(TomTom_Ranui_matched_final))
+TomTom_Ranui_matched_final_akl_0_16_00 = TomTom_Ranui_matched_final.merge(akl_0_16_00, left_on='TT_Id', right_on= 'CS4_Id', how='left')
+print(len(TomTom_Ranui_matched_final_akl_0_16_00)) # should be the same as before, yes
+TomTom_Ranui_matched_final_akl_0_16_00.head()
+
+#%% now calculate averages per edge_id, then drop duplicate edge ids and only keep the columns with median speeds
+# information of interest now: edge_id and the speed values
+
+#TomTom_s_cols_to_keep_prefixed # cols to median
+TomTom_Ranui_matched_final_akl_0_16_00_medianedge = TomTom_Ranui_matched_final_akl_0_16_00.groupby("edge_id")[TomTom_s_cols_to_keep_prefixed].median().reset_index()
+TomTom_Ranui_matched_final_akl_0_16_00_medianedge.columns = [col if col == "edge_id" else "me_1617_" + col for col in TomTom_Ranui_matched_final_akl_0_16_00_medianedge.columns]
+
+TomTom_Ranui_matched_final_akl_0_16_00_medianedge
+#%% export this
+TomTom_Ranui_matched_final_akl_0_16_00_medianedge.to_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats/TomTom_Ranui_matched_akl_0_16_00_medianedge.parquet", index=False)
+
+
+
+
+#%% now do this for every hour 
+akl_7 = gpd.read_file(r"d:\Paper2\data\TomTom_AKL\jobs_6954152_results_akl.shapefile\akl_0_7_00-8_00_0.dbf")  # uses the .dbf internally for attributes
+akl_7.columns
+
+#%% 
+def get_TomTom_SpeedOnEdges(network_df, speed_df, right_merge_on, time_hour, hour_prefix, outputname):
+
+    # only keep speed columns of interest
+    TomTom_s_cols_to_keep = ['Id', 'AvgSp', 'HvgSp', 'MedSp', 'SdSp', 'Hits']
+    TomTom_s_cols_to_keep_prefixed = [f"{hour_prefix}_{item}" for item in TomTom_s_cols_to_keep]
+    speed_df = speed_df[TomTom_s_cols_to_keep_prefixed]
+
+    # many to one join
+    network_df_speed = network_df.merge(speed_df, left_on='TT_Id', right_on= right_merge_on, how='left')
+    print(len(network_df_speed) == len(network_df)) # should be the same as before, yes
+
+    # now calculate averages per edge_id, then drop duplicate edge ids and only keep the columns with median speeds
+    # information of interest now: edge_id and the speed values
+    network_df_speed_medianedge = network_df_speed.groupby("edge_id")[TomTom_s_cols_to_keep_prefixed].median().reset_index()
+    network_df_speed_medianedge.columns = [col if col == "edge_id" else f"me_{time_hour}_" + col for col in network_df_speed_medianedge.columns]
+
+    # export this
+    network_df_speed_medianedge.to_parquet(fr"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats/TomTom_Ranui_matched_{outputname}_medianedge.parquet", index=False)
+
+    return(network_df_speed_medianedge)
+
+#%%
+TomTom_Ranui_matched_final_akl_7_medianedge = get_TomTom_SpeedOnEdges(
+    network_df= TomTom_Ranui_matched_final,
+    speed_df = akl_7,
+    right_merge_on= 'BS_Id',
+    hour_prefix= 'BS',
+    time_hour='7_8',
+    outputname = 'akl_7_8'
+)
+TomTom_Ranui_matched_final_akl_7_medianedge
+
+#%%
+akl_8 = gpd.read_file(r"d:\Paper2\data\TomTom_AKL\jobs_6954152_results_akl.shapefile\akl_0_8_00-9_00_1.dbf")  # uses the .dbf internally for attributes
+akl_8.columns
+
+#%%
+TomTom_Ranui_matched_final_akl_8_medianedge = get_TomTom_SpeedOnEdges(
+    network_df= TomTom_Ranui_matched_final,
+    speed_df = akl_8,
+    right_merge_on= 'CS2_Id',
+    hour_prefix= 'CS2',
+    time_hour='8_9',
+    outputname = 'akl_8_9'
+)
+TomTom_Ranui_matched_final_akl_8_medianedge
+
+#%%
+akl_12 = gpd.read_file(r"d:\Paper2\data\TomTom_AKL\jobs_6954152_results_akl.shapefile\akl_0_12_00-13_00_2.dbf")  # uses the .dbf internally for attributes
+akl_12.columns
+
+#%%
+TomTom_Ranui_matched_final_akl_12_medianedge = get_TomTom_SpeedOnEdges(
+    network_df= TomTom_Ranui_matched_final,
+    speed_df = akl_12,
+    right_merge_on= 'CS3_Id',
+    hour_prefix= 'CS3',
+    time_hour='12_13',
+    outputname = 'akl_12_13'
+)
+TomTom_Ranui_matched_final_akl_12_medianedge
+
+
+
+#%%
+akl_17 = gpd.read_file(r"d:\Paper2\data\TomTom_AKL\jobs_6954152_results_akl.shapefile\akl_0_17_00-18_00_4.dbf")  # uses the .dbf internally for attributes
+akl_17.columns
+#%%
+TomTom_Ranui_matched_final_akl_17_medianedge = get_TomTom_SpeedOnEdges(
+    network_df= TomTom_Ranui_matched_final,
+    speed_df = akl_17,
+    right_merge_on= 'CS5_Id',
+    hour_prefix= 'CS5',
+    time_hour='17_18',
+    outputname = 'akl_17_18'
+)
+TomTom_Ranui_matched_final_akl_17_medianedge
+
+#%%
+akl_20 = gpd.read_file(r"d:\Paper2\data\TomTom_AKL\jobs_6954152_results_akl.shapefile\akl_0_20_00-21_00_5.dbf")  # uses the .dbf internally for attributes
+akl_20.columns
+#%%
+TomTom_Ranui_matched_final_akl_20_medianedge = get_TomTom_SpeedOnEdges(
+    network_df= TomTom_Ranui_matched_final,
+    speed_df = akl_20,
+    right_merge_on= 'CS6_Id',
+    hour_prefix= 'CS6',
+    time_hour='20_21',
+    outputname = 'akl_20_21'
+)
+TomTom_Ranui_matched_final_akl_20_medianedge
+
+#%% now joing all hours to one df, because we do have unique edge ids
+from functools import reduce
+
+TomTom_speedsedges_l = [TomTom_Ranui_matched_final_akl_7_medianedge, 
+                        TomTom_Ranui_matched_final_akl_8_medianedge, 
+                        TomTom_Ranui_matched_final_akl_12_medianedge,
+                        TomTom_Ranui_matched_final_akl_0_16_00_medianedge, 
+                        TomTom_Ranui_matched_final_akl_17_medianedge, 
+                        TomTom_Ranui_matched_final_akl_20_medianedge]
+
+TomTom_speedsedges_final = reduce(lambda left, right: left.merge(right, on="edge_id"), TomTom_speedsedges_l)
+
+TomTom_speedsedges_final
+#%%
+TomTom_speedsedges_final.to_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\Ranui_speed_stats/TomTom_Ranui_matched_alltimes_medianedge.parquet", index=False)
