@@ -1263,91 +1263,47 @@ print(Ranui_sen_shortestroute.geometry)
 Ranui_sen_shortestroute.head() 
 
 #%% this is the shortest path, not the edges along the shortest path
-Ranui_sen_shortestroute.columns # no edge-id...
+Ranui_sen_shortestroute.columns # osmid
 
+#%% still the probelm of chained osmids?
+# and the problem of different geometries for the same osmid
+
+# doesn't matter, just attaching the speed info based on osmid. can attach the same speed to two different rows. that is ok
 #%%
-print(len(Ranui_sen_shortestroute))
-print(Ranui_sen_shortestroute.shortest_path_id_od.nunique())
-print(Ranui_sen_shortestroute.osmid.nunique())
-
-# Number of unique row-wise combinations of shortest_path_id_od and osmid
-unique_combos = Ranui_sen_shortestroute[["shortest_path_id_od", "osmid"]].drop_duplicates()
-num_unique_combos = len(unique_combos)
-
-print("Total rows:", len(Ranui_sen_shortestroute))
-print("Unique shortest_path_id_od:", Ranui_sen_shortestroute.shortest_path_id_od.nunique())
-print("Unique osmid:", Ranui_sen_shortestroute.osmid.nunique())
-print("Unique (shortest_path_id_od, osmid) combinations:", num_unique_combos) # not the same as length of odf
-
-#%% must add edge_id
-# Count of unique osmid values per shortest_path_id_od
-osmid_counts = Ranui_sen_shortestroute.groupby("shortest_path_id_od")["osmid"].nunique().reset_index()
-
-# Rename the column for clarity
-osmid_counts = osmid_counts.rename(columns={"osmid": "unique_osmid_count"})
-
-print(osmid_counts.head())
-# multiple osmids making up one shortest path --> looking at edges 
-
-#%% are there strings for osmids
-Ranui_sen_shortestroute.osmid.unique() # yes but they have coma not ,
-#%%
-
-#%%
-# (1a) split the 'osmid' strings by '_'
-# remove brackets and spaces, then split on commas
-Ranui_sen_shortestroute['osmid_split'] = Ranui_sen_shortestroute['osmid'].str.strip("[]").str.replace(" ", "").str.split(',')
-# (1b) explode the list so each value gets its own row
-Ranui_sen_shortestroute_osmidfixed = Ranui_sen_shortestroute.explode('osmid_split')
-# (1c) Replace the original osmid column with the exploded values and drop helper column
-Ranui_sen_shortestroute_osmidfixed = Ranui_sen_shortestroute_osmidfixed.drop(columns=['osmid']).rename(columns={'osmid_split': 'osmid'}).reset_index(drop=True)
-
-# (2) add final osm id taking goemetry into account
-# (2a) geom to WKT for hashing
-Ranui_sen_shortestroute_osmidfixed['geom_wkt'] = Ranui_sen_shortestroute_osmidfixed['geometry'].apply(lambda x: x.wkt)
-# (2b) create a unique string
-Ranui_sen_shortestroute_osmidfixed['edge_id'] = Ranui_sen_shortestroute_osmidfixed.groupby(['osmid', 'geom_wkt']).ngroup()
-# (2c) add original osmid back
-Ranui_sen_shortestroute_osmidfixed['edge_id'] = Ranui_sen_shortestroute_osmidfixed['osmid'].astype(str) + '_' + Ranui_sen_shortestroute_osmidfixed['edge_id'].astype(str)
-Ranui_sen_shortestroute_osmidfixed[['osmid', 'geometry', 'edge_id']].head()
-
-#%% edge_id suffix might not be the same when code is applied to different dfs
-#ngroup() assigns numbers based on the order pandas sees the groups in that specific DataFrame.
-#So in DF1, (28742471, geometryX) might become group 158,
-#but in DF2, if groups are encountered in a different order, it might become 23, 201, or anything else.
-
-# should've used
-#import hashlib
-#all_edges_osmidfixed['edge_id'] = (
-#    all_edges_osmidfixed['osmid'].astype(str) + "_" +
-#    all_edges_osmidfixed['geom_wkt'].apply(lambda g: hashlib.sha1(g.encode()).hexdigest()[:8])
-#)
-
-#%% ENSURE THAT EDGE_ID IS THE SAME ACROSS ALL DF
-# how? compare edge id and geometry?
-# can't, did not export the edge_id geometry for TomTom and AT,  neither do the speed dfs!
-
-# for now, compare speed and edges ids
-print(Ranui_sen_shortestroute_osmidfixed.edge_id.nunique())
-print(avg_speed_by_osmid_final.edge_id.nunique()) # more unique edge_ids than the shortest routes
-print(u_avg_speed_by_uid_lookup.edge_id.nunique())
-
-# 
-
-
-#%%
-sample_shortestpath = Ranui_sen_shortestroute_osmidfixed[Ranui_sen_shortestroute_osmidfixed['shortest_path_id_od'] == Ranui_sen_shortestroute_osmidfixed['shortest_path_id_od'].unique()[0]]
-sample_shortestpath
+sample_shortestpath = Ranui_sen_shortestroute[Ranui_sen_shortestroute['shortest_path_id_od'] == Ranui_sen_shortestroute['shortest_path_id_od'].unique()[0]]
+print(len(sample_shortestpath)) # 5
+print(sample_shortestpath.osmid.nunique()) # but 3 unique osmids
 # 5 egdes making up this shortest path
 # in this case only one osmid per edge
-
-#%% look at a shortest path with multiple osmids and decide how to go from there
-
-print(Ranui_sen_shortestroute['osmid'].unique())
-#vs 
-print(Ranui_sen_shortestroute_osmidfixed['osmid'].unique()) where osmids are now split. 
+ 
 #%% adding synthetic trajectories to shortest path
 # geometry is the line string to add points to
+# when multiple osmids = multiple line strings to place points on to
+
 # length of shortest path:
+# again, multiple osmids = multiple lengths
+
+# could add them all together,
+# but I think it makes more sense to look at the individual osmid / segment 
+# (i.e., unique geometry) to add synthetic trajectories to!
+
 # uid to look speed up for: 'uid'
-# edge ids of interest
+print(sample_shortestpath.uid.nunique()) # should only be one
+uid = sample_shortestpath.uid.unique()[0]
+print(uid)
+# 3d461f850b9b0b6e2af0124803217a74e9ad6b99
+
+# osmids of interest
+osmids = sample_shortestpath.osmid.unique()
+print(osmids)
+
+
+# NO START TIME, TAKE from shortest path id od. it
+sample_shortestpath.shortest_path_id_od.unique()
+# 1007_1013_20201112_3d461f850b9b0b6e2af0124803217a74e9ad6b99
+# 1007_1013_tid
+# those are the point_id_t that were connected. must find the df to look up the timestamps
+
+
+
+#%% how to handle lists of osmids in the osmid column
