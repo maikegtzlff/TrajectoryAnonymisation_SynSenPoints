@@ -2040,6 +2040,18 @@ sample_shortestpath_speed.head()
 # time_dif_shortest_path_o1h False, so can move on and fill trajectory
 # otherwise would have to assign a new tid to all points after the destination point id t
 
+#%% column with decistion on how to proceed (either split or fill)
+sample_shortestpath_speed['nextStep'] = np.where(
+    (sample_shortestpath_speed['time_dif_shortest_path_o1h']) &
+    (sample_shortestpath_speed['length_shortest_path'] > 300),
+    'split tid',
+    'fill'
+)
+sample_shortestpath_speed.head()
+
+
+
+
 #%%(1) get trajectory points on shorstest path - 1 sec interval
 all_points = []
 all_times_unix = []
