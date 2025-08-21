@@ -1325,34 +1325,18 @@ Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute.merge(point_id_t_uni
                               right_on = 'point_id_t_lookup',
                               how='left')
 
-if "shortest_path_id_od" in Ranui_sen_shortestroute_timestamp.columns:
-    print("✅ Column exists")
-else:
-    print("❌ Column not found")
 
 Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.rename(
     columns={'unix_timestamp': 'origin_unix_timestamp'}
 )
 
-if "shortest_path_id_od" in Ranui_sen_shortestroute_timestamp.columns:
-    print("✅ Column exists")
-else:
-    print("❌ Column not found")
 
 Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.drop(columns=['point_id_t_lookup', 'final_match_geometry', 'gap_label'])
 
-if "shortest_path_id_od" in Ranui_sen_shortestroute_timestamp.columns:
-    print("✅ Column exists")
-else:
-    print("❌ Column not found")
 
 Ranui_sen_shortestroute_timestamp.head()
 
-#%%
-if "shortest_path_id_od" in Ranui_sen_shortestroute_timestamp.columns:
-    print("✅ Column exists")
-else:
-    print("❌ Column not found")
+
 
 #%% can add destination timestamp just for completeness
 Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.merge(point_id_t_unix_df, 
@@ -1366,10 +1350,6 @@ Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.rename(
 
 Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.drop(columns=['point_id_t_lookup', 'final_match_geometry', 'gap_label'])
 
-if "shortest_path_id_od" in Ranui_sen_shortestroute_timestamp.columns:
-    print("✅ Column exists")
-else:
-    print("❌ Column not found")
 
 Ranui_sen_shortestroute_timestamp.head()
 
@@ -1382,11 +1362,6 @@ Ranui_sen_shortestroute_timestamp['datetime_origin'] = pd.to_datetime(
 # Extract hour and day of the week
 Ranui_sen_shortestroute_timestamp['hour_origin'] = Ranui_sen_shortestroute_timestamp['datetime_origin'].dt.hour
 Ranui_sen_shortestroute_timestamp['day_origin'] = Ranui_sen_shortestroute_timestamp['datetime_origin'].dt.day_name()
-
-if "shortest_path_id_od" in Ranui_sen_shortestroute_timestamp.columns:
-    print("✅ Column exists")
-else:
-    print("❌ Column not found")
 
 Ranui_sen_shortestroute_timestamp.head()
 #%%
@@ -1404,6 +1379,44 @@ def add_odid_and_origin_dest(group):
 # Apply to each shortest_path_id_od group
 Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.groupby('shortest_path_id_od', group_keys=False).apply(add_odid_and_origin_dest)
 Ranui_sen_shortestroute_timestamp.head()
+
+#%% only fill gap if shortest path is under 300m and time difference is under 1 hour, 
+# otherwise split trajectory id and move on
+
+# (1) calculate length of shortest path - Make sure the CRS is in meters for accurate length calculation
+Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.to_crs(epsg=2193)
+
+# sum up length info to get total length per shortest_path_id_od
+total_lengths = (
+    Ranui_sen_shortestroute_timestamp
+    .groupby('shortest_path_id_od')['length']
+    .sum()
+    .rename('length_shortest_path')
+)
+# and merge back 
+Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.merge(total_lengths, left_on='shortest_path_id_od', right_index=True)
+
+# (2) look at time
+Ranui_sen_shortestroute_timestamp['time_dif_shortest_path'] = (Ranui_sen_shortestroute_timestamp['destination_unix_timestamp'] - Ranui_sen_shortestroute_timestamp['origin_unix_timestamp'])
+Ranui_sen_shortestroute_timestamp['time_dif_shortest_path_o1h'] = Ranui_sen_shortestroute_timestamp['time_dif_shortest_path'] > 3600
+
+# column with decistion on how to proceed (either split or fill)
+# time_dif_shortest_path_o1h False, so can move on and fill trajectory
+# otherwise would have to assign a new tid to all points after the destination point id t
+Ranui_sen_shortestroute_timestamp['nextStep'] = np.where(
+    (Ranui_sen_shortestroute_timestamp['time_dif_shortest_path_o1h']) &
+    (Ranui_sen_shortestroute_timestamp['length_shortest_path'] > 300),
+    'split tid',
+    'fill'
+)
+Ranui_sen_shortestroute_timestamp.head()
+
+
+input_path = r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final\Ranui_sen_edges_shortestroute_timestamp.parquet"
+Ranui_sen_shortestroute_timestamp = gpd.read_parquet(input_path)
+Ranui_sen_shortestroute_timestamp.head()
+
+
 
 
 
