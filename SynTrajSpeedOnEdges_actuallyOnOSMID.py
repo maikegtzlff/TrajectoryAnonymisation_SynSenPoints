@@ -1696,4 +1696,61 @@ speed_info_onOsmid[['osmid', 'all_median_speed_kmh_onOSMID', 'alln_obs', 'u_medi
 # based on sampling rate - can remove points accoridingly?
 
 
+#%% assume a sampling rate of one second, downsample later
+
+# (1) convert to m/s
+speed_info_onOsmid['u_median_speed_ms_onOSMID'] = speed_info_onOsmid['u_median_speed_kmh_onOSMID'] / 3.6 # should've done this before calculating medians
+
+# (2) decide on sampling rate in seconds
+syn_sinterval = 1
+
+# (3) add points on line segment
+origin_unix_timestamp = sample_shortestpath['origin_unix_timestamp'].unique()[0]
+
+# attach speed data to df
+sample_shortestpath_speed = sample_shortestpath.merge(speed_info_onOsmid, on= 'osmid', how='left')
+sample_shortestpath_speed
+
+#%% update length to match osmid
+sample_shortestpath_speed = sample_shortestpath_speed.to_crs(epsg=2193)  # crs in m
+# get length of osmid # not needed
+sample_shortestpath_speed['osmid_length_m'] = sample_shortestpath_speed.geometry.length
+sample_shortestpath_speed
+
+
+#%%
+all_points = []
+all_times_unix = []
+all_times = []
+unix_current_time = origin_unix_timestamp
+current_time = 0
+
+for idx, row in sample_shortestpath_speed.iterrows():
+    line = row.geometry # looking at one lineString aka road segment
+    speed_mps = row.u_median_speed_ms_onOSMID / 3.6
+    segment_length = line.length # returns the total distance along the geometry --> crs must be in meters
+    distances = list(range(0, int(segment_length), int(speed_mps * syn_sinterval)))
+    
+    for d in distances:
+        all_points.append(line.interpolate(d)) # extracting coordinates along the line
+        all_times_unix.append(unix_current_time)
+        unix_current_time += syn_sinterval
+        all_times.append(current_time)  
+        current_time += syn_sinterval
+
+
+
+syn_points_gdf = gpd.GeoDataFrame({
+    "geometry": all_points,
+    "unix": all_times_unix, # aka unix timestamp based on origin
+    "time_sec_sinceOrigin": all_times # bothe give the order of points, same as index would
+}, crs=sample_shortestpath_speed.crs)
+syn_points_gdf # must add attributes of these trajectory points
+
+#%% map these points onto the shortest path
+
+#%% add syn points to trajectories gdf, update unix timestamps after destination
+#%% then find next cloaked area, must update unix origin timestanps
+
+
 #%% how to handle lists of osmids in the osmid column
