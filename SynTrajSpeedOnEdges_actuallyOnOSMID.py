@@ -1911,9 +1911,7 @@ import matplotlib.lines as mlines
 from matplotlib_scalebar.scalebar import ScaleBar
 import string
 
-# set downsamling rate
-random_downsampling_per = 20
-random_downsampling = random_downsampling_per/100
+import random
 
 # --- Reproject GeoDataFrames to Web Mercator (EPSG:3857) ---
 lines_gdf_proj = sample_shortestpath_clean.to_crs(3857)
@@ -1933,9 +1931,22 @@ labels = list(string.ascii_uppercase)[:len(axs)]
 
 # --- Plot each iteration ---
 for i, (ax, label) in enumerate(zip(axs, labels), start=1):
+
+    # set downsamling rate here to make it more random
+    random_downsampling_per = random.uniform(10, 20)
+    random_downsampling = random_downsampling_per/100
+
     # Take a random 20% sample of points
     syn_points_sampled = points_gdf_proj_full.sample(frac=random_downsampling, random_state=i).reset_index(drop=True)
     
+    # or based on osmid:
+    #syn_points_sampled = (
+    #    points_gdf_proj_full
+    #    .groupby("osmid", group_keys=False)  # keep it as a flat DataFrame
+    #    .apply(lambda g: g.sample(frac=random_downsampling, random_state=i))
+    #    .reset_index(drop=True)
+    #)
+
     # Plot lines
     for uid, geom in zip(lines_gdf_proj["edge_id"], lines_gdf_proj.geometry):
         color = line_color_map[uid]
@@ -1945,10 +1956,8 @@ for i, (ax, label) in enumerate(zip(axs, labels), start=1):
     syn_points_sampled.plot(ax=ax, color="red", markersize=30, zorder=2)
     
     # Add basemap: only last subplot gets attribution
-    if i == len(axs):
-        ctx.add_basemap(ax, source=ctx.providers.CartoDB.Positron, crs=3857, attribution='© OpenStreetMap contributors, © CartoDB')
-    else:
-        ctx.add_basemap(ax, source=ctx.providers.CartoDB.Positron, crs=3857)
+    ctx.add_basemap(ax, source=ctx.providers.CartoDB.Positron, crs=3857, attribution=f'{round(random_downsampling_per, 2)},% of points removed')
+
 
     # Add box label in upper-left corner
     ax.text(
@@ -1960,7 +1969,7 @@ for i, (ax, label) in enumerate(zip(axs, labels), start=1):
     ax.set_axis_off()
 
 # --- Add main figure title closer to grid ---
-fig.suptitle(f"downsampled synthetic trajectories - random {random_downsampling_per}% of originally 1-second intervals", 
+fig.suptitle(f"downsampled synthetic trajectories - random between 10 and 20% of originally 1-second interval points removed", 
              fontsize=16, y=0.92)
 
 # --- Add combined legend at bottom with bigger font ---
@@ -1991,114 +2000,18 @@ axs[-1].add_artist(scalebar)
 plt.tight_layout(rect=[0, 0.05, 1, 0.95])
 
 # --- Save figure ---
-output_grid_path = fr"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final\synthetic_trajpoints\maps\synthetic_points_{random_downsampling_per}percent_grid_2x4.png"
+output_grid_path = fr"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final\synthetic_trajpoints\maps\synthetic_points_randomPercent10to20_grid_2x4.png"
 plt.savefig(output_grid_path, dpi=300, bbox_inches="tight")
 plt.show()
 
-
-
-#%% same but downsampling applied to each osmid
-import matplotlib.pyplot as plt
-import matplotlib.colors as mcolors
-import geopandas as gpd
-import contextily as ctx
-import matplotlib.lines as mlines
-from matplotlib_scalebar.scalebar import ScaleBar
-import string
-
-# set downsamling rate
-random_downsampling_per = 10
-random_downsampling = random_downsampling_per/100
-
-# --- Reproject GeoDataFrames to Web Mercator (EPSG:3857) ---
-lines_gdf_proj = sample_shortestpath_clean.to_crs(3857)
-points_gdf_proj_full = syn_points_gdf.to_crs(3857)
-
-# --- Prepare line color map ---
-unique_ids = lines_gdf_proj["edge_id"].unique()
-line_cmap = plt.cm.get_cmap("tab20", len(unique_ids))
-line_color_map = {uid: mcolors.to_hex(line_cmap(j)) for j, uid in enumerate(unique_ids)}
-
-# --- Create figure with 2x4 grid ---
-fig, axs = plt.subplots(2, 4, figsize=(20, 10))
-axs = axs.flatten()
-
-# Capital letters for subplot labels (A–H)
-labels = list(string.ascii_uppercase)[:len(axs)]
-
-# --- Plot each iteration ---
-for i, (ax, label) in enumerate(zip(axs, labels), start=1):
-    # Take a random 20% sample of points
-    #syn_points_sampled = points_gdf_proj_full.sample(frac=random_downsampling, random_state=i).reset_index(drop=True)
-    syn_points_sampled = (
-        points_gdf_proj_full
-        .groupby("osmid", group_keys=False)  # keep it as a flat DataFrame
-        .apply(lambda g: g.sample(frac=random_downsampling, random_state=i))
-        .reset_index(drop=True)
-    )
-
-    # Plot lines
-    for uid, geom in zip(lines_gdf_proj["edge_id"], lines_gdf_proj.geometry):
-        color = line_color_map[uid]
-        gpd.GeoSeries([geom], crs=3857).plot(ax=ax, color=color, linewidth=25, zorder=1)
-
-    # Plot points
-    syn_points_sampled.plot(ax=ax, color="red", markersize=30, zorder=2)
-    
-    # Add basemap: only last subplot gets attribution
-    if i == len(axs):
-        ctx.add_basemap(ax, source=ctx.providers.CartoDB.Positron, crs=3857, attribution='© OpenStreetMap contributors, © CartoDB')
-    else:
-        ctx.add_basemap(ax, source=ctx.providers.CartoDB.Positron, crs=3857)
-
-    # Add box label in upper-left corner
-    ax.text(
-        0.02, 0.98, f"{label}", transform=ax.transAxes,
-        fontsize=16, fontweight='bold', va='top', ha='left',
-        bbox=dict(facecolor='white', edgecolor='black', boxstyle='round,pad=0.3')
-    )
-    
-    ax.set_axis_off()
-
-# --- Add main figure title closer to grid ---
-fig.suptitle(f"downsampled synthetic trajectories based on osmid - random {random_downsampling_per}% of originally 1-second intervals", 
-             fontsize=16, y=0.92)
-
-# --- Add combined legend at bottom with bigger font ---
-handles = []
-labels_legend = []
-
-# Lines
-for uid, color in line_color_map.items():
-    handles.append(mlines.Line2D([], [], color=color, linewidth=3))
-    labels_legend.append(f"edge {uid}")
-
-# Points
-point_handle = plt.scatter([], [], color="red", s=30)
-handles.append(point_handle)
-labels_legend.append("Synthetic Points")
-
-fig.legend(
-    handles, labels_legend, title="Legend",
-    loc='lower center', ncol=6, fontsize=12, title_fontsize=14, frameon=True,
-    bbox_to_anchor=(0.5, 0.03)
-)
-
-# --- Add scale bar to last subplot only ---
-scalebar = ScaleBar(1, units="m", location='lower right', length_fraction=0.25)
-axs[-1].add_artist(scalebar)
-
-# --- Adjust layout ---
-plt.tight_layout(rect=[0, 0.05, 1, 0.95])
-
-# --- Save figure ---
-output_grid_path = fr"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final\synthetic_trajpoints\maps\synthetic_points_{random_downsampling_per}percent_grid_2x4_osmid.png"
-plt.savefig(output_grid_path, dpi=300, bbox_inches="tight")
-plt.show()
+#%%
+syn_points_sampled.sort_values("unix") # look at sampling rates - i.e., difference in seconds to prev point
 
 
 
 
+
+#%%
 
 
 
