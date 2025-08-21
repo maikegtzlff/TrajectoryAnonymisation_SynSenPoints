@@ -1743,7 +1743,7 @@ for idx, row in sample_shortestpath_speed.iterrows():
 syn_points_gdf = gpd.GeoDataFrame({
     "geometry": all_points,
     "unix": all_times_unix, # aka unix timestamp based on origin
-    "time_sec_sinceOrigin": all_times # bothe give the order of points, same as index would
+    "time_sec_sinceOrigin": all_times # both give the order of points, same as index would
 }, crs=sample_shortestpath_speed.crs)
 syn_points_gdf # must add attributes of these trajectory points
 
@@ -2004,8 +2004,110 @@ output_grid_path = fr"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\
 plt.savefig(output_grid_path, dpi=300, bbox_inches="tight")
 plt.show()
 
-#%%
-syn_points_sampled.sort_values("unix") # look at sampling rates - i.e., difference in seconds to prev point
+
+
+
+#%% apply this to the full df
+
+# (0) only fill gap if shortest path is under 300m and time difference is under 1 hour, 
+# otherwise split trajectory id and move on
+
+# calculate length of shortest path
+# Make sure the CRS is in meters for accurate length calculation
+sample_shortestpath_speed = sample_shortestpath_speed.to_crs(epsg=2193)
+
+# Compute length of each line segment
+#sample_shortestpath_speed['segment_length_m'] = sample_shortestpath_speed.geometry.length # same as length which is already provided
+
+# Compute total length per shortest_path_id_od
+total_lengths = (
+    sample_shortestpath_speed
+    .groupby('shortest_path_id_od')['length']
+    .sum()
+    .rename('length_shortest_path')
+)
+
+# Merge back to the original GeoDataFrame
+sample_shortestpath_speed = sample_shortestpath_speed.merge(
+    total_lengths, left_on='shortest_path_id_od', right_index=True
+)
+
+
+#%% look at time
+sample_shortestpath_speed['time_dif_shortest_path'] = (sample_shortestpath_speed['destination_unix_timestamp'] - sample_shortestpath_speed['origin_unix_timestamp'])
+sample_shortestpath_speed['time_dif_shortest_path_o1h'] = sample_shortestpath_speed['time_dif_shortest_path'] > 3600
+sample_shortestpath_speed.head()
+# time_dif_shortest_path_o1h False, so can move on and fill trajectory
+# otherwise would have to assign a new tid to all points after the destination point id t
+
+#%%(1) get trajectory points on shorstest path - 1 sec interval
+all_points = []
+all_times_unix = []
+all_times = []
+unix_current_time = origin_unix_timestamp
+current_time = 0
+
+for idx, row in sample_shortestpath_speed.iterrows():
+    line = row.geometry # looking at one lineString aka road segment
+    speed_mps = row.u_median_speed_ms_onOSMID / 3.6
+    segment_length = line.length # returns the total distance along the geometry --> crs must be in meters
+    distances = list(range(0, int(segment_length), int(speed_mps * syn_sinterval)))
+    
+    for d in distances:
+        all_points.append(line.interpolate(d)) # extracting coordinates along the line
+        all_times_unix.append(unix_current_time)
+        unix_current_time += syn_sinterval
+        all_times.append(current_time)  
+        current_time += syn_sinterval
+
+
+
+syn_points_gdf = gpd.GeoDataFrame({
+    "geometry": all_points,
+    "unix": all_times_unix, # aka unix timestamp based on origin
+    "time_sec_sinceOrigin": all_times, # both give the order of points, same as index would
+}, crs=sample_shortestpath_speed.crs)
+
+ # must add attributes of these trajectory points
+syn_points_gdf['origin_point_id_t'] = sample_shortestpath_speed.origin_point_id_t.unique()[0]
+syn_points_gdf['destination_point_id_t'] = sample_shortestpath_speed.destination_point_id_t.unique()[0]
+syn_points_gdf['tid'] = sample_shortestpath_speed.tid.unique()[0]
+syn_points_gdf['uid'] = sample_shortestpath_speed.uid.unique()[0]
+syn_points_gdf['origin_unix_timestamp'] = sample_shortestpath_speed.uorigin_unix_timestampid.unique()[0]
+syn_points_gdf['destination_unix_timestamp'] = sample_shortestpath_speed.destination_unix_timestamp.unique()[0]
+
+    
+   
+#%%(2) randomly downsample
+
+import random
+import pandas as pd
+
+def sample_per_group_random_fraction(df, group_col="shortestpath_odid", frac_min=0.1, frac_max=0.2):
+    """
+    Sample points from each group with a random fraction per group.
+    
+    Parameters:
+    - df: GeoDataFrame or DataFrame with points
+    - group_col: column to group by (e.g., 'shortestpath_odid')
+    - frac_min: minimum fraction to keep
+    - frac_max: maximum fraction to keep
+    
+    Returns:
+    - sampled DataFrame
+    """
+    def sample_group(g):
+        random_frac = random.uniform(frac_min, frac_max)
+        return g.sample(frac=random_frac)
+    
+    sampled_df = df.groupby(group_col, group_keys=False).apply(sample_group).reset_index(drop=True)
+    return sampled_df
+
+# Example usage
+syn_points_sampled = sample_per_group_random_fraction(points_gdf_proj_full, group_col="osmid")
+syn_points_sampled = syn_points_sampled.sort_values(["shortestpath_odid", "unix"]).reset_index(drop=True)
+
+print(syn_points_sampled.head())
 
 
 
