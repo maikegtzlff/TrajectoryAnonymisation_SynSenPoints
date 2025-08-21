@@ -1311,7 +1311,12 @@ Ranui_sen_shortestroute.head()
 #%% now make them uniuqe, i.e add tid back
 Ranui_sen_shortestroute['origin_point_id_t_lookup'] = Ranui_sen_shortestroute['origin_point_id_t'].astype('str') + '_' + Ranui_sen_shortestroute['tid']
 Ranui_sen_shortestroute['destination_point_id_t_lookup'] = Ranui_sen_shortestroute['destination_point_id_t'].astype('str') + '_' + Ranui_sen_shortestroute['tid']
-Ranui_sen_shortestroute.head()
+#Ranui_sen_shortestroute.head()
+
+if "shortest_path_id_od" in Ranui_sen_shortestroute.columns:
+    print("✅ Column exists")
+else:
+    print("❌ Column not found")
 
 
 #%% now add timestamps for origin
@@ -1320,15 +1325,36 @@ Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute.merge(point_id_t_uni
                               right_on = 'point_id_t_lookup',
                               how='left')
 
+if "shortest_path_id_od" in Ranui_sen_shortestroute_timestamp.columns:
+    print("✅ Column exists")
+else:
+    print("❌ Column not found")
+
 Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.rename(
     columns={'unix_timestamp': 'origin_unix_timestamp'}
 )
+
+if "shortest_path_id_od" in Ranui_sen_shortestroute_timestamp.columns:
+    print("✅ Column exists")
+else:
+    print("❌ Column not found")
+
 Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.drop(columns=['point_id_t_lookup', 'final_match_geometry', 'gap_label'])
 
+if "shortest_path_id_od" in Ranui_sen_shortestroute_timestamp.columns:
+    print("✅ Column exists")
+else:
+    print("❌ Column not found")
 
 Ranui_sen_shortestroute_timestamp.head()
 
-#%% can add destination timetsamp just for completeness
+#%%
+if "shortest_path_id_od" in Ranui_sen_shortestroute_timestamp.columns:
+    print("✅ Column exists")
+else:
+    print("❌ Column not found")
+
+#%% can add destination timestamp just for completeness
 Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.merge(point_id_t_unix_df, 
                               left_on = 'destination_point_id_t_lookup',
                               right_on = 'point_id_t_lookup',
@@ -1339,6 +1365,11 @@ Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.rename(
 )
 
 Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.drop(columns=['point_id_t_lookup', 'final_match_geometry', 'gap_label'])
+
+if "shortest_path_id_od" in Ranui_sen_shortestroute_timestamp.columns:
+    print("✅ Column exists")
+else:
+    print("❌ Column not found")
 
 Ranui_sen_shortestroute_timestamp.head()
 
@@ -1352,7 +1383,29 @@ Ranui_sen_shortestroute_timestamp['datetime_origin'] = pd.to_datetime(
 Ranui_sen_shortestroute_timestamp['hour_origin'] = Ranui_sen_shortestroute_timestamp['datetime_origin'].dt.hour
 Ranui_sen_shortestroute_timestamp['day_origin'] = Ranui_sen_shortestroute_timestamp['datetime_origin'].dt.day_name()
 
+if "shortest_path_id_od" in Ranui_sen_shortestroute_timestamp.columns:
+    print("✅ Column exists")
+else:
+    print("❌ Column not found")
+
 Ranui_sen_shortestroute_timestamp.head()
+#%%
+#%% add information on origin and destination edge to data
+#%% add origin and destination labels to edges, ignore warnings
+def add_odid_and_origin_dest(group):
+    group = group.reset_index(drop=True)  # reset index per osmid
+    group['odid_id'] = group.index.astype(str)
+    group['OriginDestination'] = np.nan  # default NaN
+    if len(group) > 0:
+        group.loc[0, 'OriginDestination'] = 'origin'
+        group.loc[len(group) - 1, 'OriginDestination'] = 'destination'
+    return group
+
+# Apply to each shortest_path_id_od group
+Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.groupby('shortest_path_id_od', group_keys=False).apply(add_odid_and_origin_dest)
+Ranui_sen_shortestroute_timestamp.head()
+
+
 
 #%% export
 output_path = r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final\Ranui_sen_edges_shortestroute_timestamp.parquet"
@@ -1835,9 +1888,9 @@ current_time = 0
 leftover_distance = 0  # distance carried over from previous segment
 
 for idx, row in sample_shortestpath_speed.iterrows():
-    line = row.geometry
+    line = row.geometry # looking at one lineString aka road segment
     speed_mps = row.u_median_speed_ms_onOSMID / 3.6
-    segment_length = line.length
+    segment_length = line.length # returns the total distance along the geometry --> crs must be in meters
     spacing = speed_mps * syn_sinterval  # distance between points
 
     # start at leftover_distance + spacing, skip first point if first segment
@@ -2007,131 +2060,5 @@ plt.show()
 
 
 
-#%% apply this to the full df
+#%% apply this to the full df - look at SynTrajSpeedOnEdges_actuallyOnOSMID_fullsample.py
 
-# (0) only fill gap if shortest path is under 300m and time difference is under 1 hour, 
-# otherwise split trajectory id and move on
-
-# calculate length of shortest path
-# Make sure the CRS is in meters for accurate length calculation
-sample_shortestpath_speed = sample_shortestpath_speed.to_crs(epsg=2193)
-
-# Compute length of each line segment
-#sample_shortestpath_speed['segment_length_m'] = sample_shortestpath_speed.geometry.length # same as length which is already provided
-
-# Compute total length per shortest_path_id_od
-total_lengths = (
-    sample_shortestpath_speed
-    .groupby('shortest_path_id_od')['length']
-    .sum()
-    .rename('length_shortest_path')
-)
-
-# Merge back to the original GeoDataFrame
-sample_shortestpath_speed = sample_shortestpath_speed.merge(
-    total_lengths, left_on='shortest_path_id_od', right_index=True
-)
-
-
-#%% look at time
-sample_shortestpath_speed['time_dif_shortest_path'] = (sample_shortestpath_speed['destination_unix_timestamp'] - sample_shortestpath_speed['origin_unix_timestamp'])
-sample_shortestpath_speed['time_dif_shortest_path_o1h'] = sample_shortestpath_speed['time_dif_shortest_path'] > 3600
-sample_shortestpath_speed.head()
-# time_dif_shortest_path_o1h False, so can move on and fill trajectory
-# otherwise would have to assign a new tid to all points after the destination point id t
-
-#%% column with decistion on how to proceed (either split or fill)
-sample_shortestpath_speed['nextStep'] = np.where(
-    (sample_shortestpath_speed['time_dif_shortest_path_o1h']) &
-    (sample_shortestpath_speed['length_shortest_path'] > 300),
-    'split tid',
-    'fill'
-)
-sample_shortestpath_speed.head()
-
-
-
-
-#%%(1) get trajectory points on shorstest path - 1 sec interval
-all_points = []
-all_times_unix = []
-all_times = []
-unix_current_time = origin_unix_timestamp
-current_time = 0
-
-for idx, row in sample_shortestpath_speed.iterrows():
-    line = row.geometry # looking at one lineString aka road segment
-    speed_mps = row.u_median_speed_ms_onOSMID / 3.6
-    segment_length = line.length # returns the total distance along the geometry --> crs must be in meters
-    distances = list(range(0, int(segment_length), int(speed_mps * syn_sinterval)))
-    
-    for d in distances:
-        all_points.append(line.interpolate(d)) # extracting coordinates along the line
-        all_times_unix.append(unix_current_time)
-        unix_current_time += syn_sinterval
-        all_times.append(current_time)  
-        current_time += syn_sinterval
-
-
-
-syn_points_gdf = gpd.GeoDataFrame({
-    "geometry": all_points,
-    "unix": all_times_unix, # aka unix timestamp based on origin
-    "time_sec_sinceOrigin": all_times, # both give the order of points, same as index would
-}, crs=sample_shortestpath_speed.crs)
-
- # must add attributes of these trajectory points
-syn_points_gdf['origin_point_id_t'] = sample_shortestpath_speed.origin_point_id_t.unique()[0]
-syn_points_gdf['destination_point_id_t'] = sample_shortestpath_speed.destination_point_id_t.unique()[0]
-syn_points_gdf['tid'] = sample_shortestpath_speed.tid.unique()[0]
-syn_points_gdf['uid'] = sample_shortestpath_speed.uid.unique()[0]
-syn_points_gdf['origin_unix_timestamp'] = sample_shortestpath_speed.uorigin_unix_timestampid.unique()[0]
-syn_points_gdf['destination_unix_timestamp'] = sample_shortestpath_speed.destination_unix_timestamp.unique()[0]
-
-    
-   
-#%%(2) randomly downsample
-
-import random
-import pandas as pd
-
-def sample_per_group_random_fraction(df, group_col="shortestpath_odid", frac_min=0.1, frac_max=0.2):
-    """
-    Sample points from each group with a random fraction per group.
-    
-    Parameters:
-    - df: GeoDataFrame or DataFrame with points
-    - group_col: column to group by (e.g., 'shortestpath_odid')
-    - frac_min: minimum fraction to keep
-    - frac_max: maximum fraction to keep
-    
-    Returns:
-    - sampled DataFrame
-    """
-    def sample_group(g):
-        random_frac = random.uniform(frac_min, frac_max)
-        return g.sample(frac=random_frac)
-    
-    sampled_df = df.groupby(group_col, group_keys=False).apply(sample_group).reset_index(drop=True)
-    return sampled_df
-
-# Example usage
-syn_points_sampled = sample_per_group_random_fraction(points_gdf_proj_full, group_col="osmid")
-syn_points_sampled = syn_points_sampled.sort_values(["shortestpath_odid", "unix"]).reset_index(drop=True)
-
-print(syn_points_sampled.head())
-
-
-
-
-
-#%%
-
-
-
-
-#%% add syn points to trajectories gdf, update unix timestamps after destination
-#%% then find next cloaked area, must update unix origin timestanps
-
-
-#%% how to handle lists of osmids in the osmid column
