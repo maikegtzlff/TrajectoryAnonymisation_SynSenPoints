@@ -1218,11 +1218,13 @@ median_speed_u = (
     speedOnOsmid_df
     .groupby(['osmid', 'uid', 'hour_origin'], as_index=False)
     .agg(
+        u_n_obs=('speed_kmh', 'size'),
         u_median_speed_kmh_onOSMID=('speed_kmh', 'median'),
         u_mean_speed_kmh_onOSMID=('speed_kmh', 'mean'),
         u_min_speed_kmh_onOSMID=('speed_kmh', 'min'),
         u_max_speed_kmh_onOSMID=('speed_kmh', 'max'),
         u_std_speed_kmh_onOSMID=('speed_kmh', 'std')
+        
     )
 )
 
@@ -1233,11 +1235,13 @@ median_speed_all = (
     speedOnOsmid_df
     .groupby(['osmid', 'hour_origin'], as_index=False)
     .agg(
+        alln_obs=('speed_kmh', 'size'),
         all_median_speed_kmh_onOSMID=('speed_kmh', 'median'),
         all_mean_speed_kmh_onOSMID=('speed_kmh', 'mean'),
         all_min_speed_kmh_onOSMID=('speed_kmh', 'min'),
         all_max_speed_kmh_onOSMID=('speed_kmh', 'max'),
         all_std_speed_kmh_onOSMID=('speed_kmh', 'std')
+        
     )
 )
 
@@ -1246,6 +1250,9 @@ median_speed_all
 #%% merge the auser info to the all, many to many
 median_speed_osmid = median_speed_all.merge(median_speed_u, on = ['osmid', 'hour_origin'], how='outer')
 median_speed_osmid
+#%% export
+output_fp = r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final\Speedlookup_median_speed_osmid.parquet"
+median_speed_osmid.to_parquet(output_fp, index=False)
 #%% can do the same for all or for other things like acceleration etc
 
 #%% look at shortest path to add synthetic trajectories on to
@@ -1278,8 +1285,12 @@ gdf_orig_mapmatched.columns
 # make point_id_t unique
 gdf_orig_mapmatched['point_id_t_lookup'] = gdf_orig_mapmatched['point_id_t'].astype('str') + '_' + gdf_orig_mapmatched['tid']
 
-# add a df to lookup timestamps
-point_id_t_unix_df = gdf_orig_mapmatched[['point_id_t_lookup', 'unix_timestamp']].copy()
+#%%
+pd.set_option("display.max_columns", None)  # show all columns
+gdf_orig_mapmatched.head() # also keep final final_match_geometry OR a origin destination columns?! gap_label_working
+
+#%% add a df to lookup timestamps
+point_id_t_unix_df = gdf_orig_mapmatched[['point_id_t_lookup', 'unix_timestamp', 'gap_label', 'final_match_geometry']].copy()
 # there shouldn't be duplicates
 print(len(point_id_t_unix_df))
 print(point_id_t_unix_df.point_id_t_lookup.nunique())
@@ -1312,11 +1323,12 @@ Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute.merge(point_id_t_uni
 Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.rename(
     columns={'unix_timestamp': 'origin_unix_timestamp'}
 )
+Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.drop(columns=['point_id_t_lookup', 'final_match_geometry', 'gap_label'])
+
+
 Ranui_sen_shortestroute_timestamp.head()
 
 #%% can add destination timetsamp just for completeness
-Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.drop(columns=['point_id_t_lookup'])
-
 Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.merge(point_id_t_unix_df, 
                               left_on = 'destination_point_id_t_lookup',
                               right_on = 'point_id_t_lookup',
@@ -1325,7 +1337,8 @@ Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.merge(poin
 Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.rename(
     columns={'unix_timestamp': 'destination_unix_timestamp'}
 )
-Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.drop(columns=['point_id_t_lookup'])
+
+Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.drop(columns=['point_id_t_lookup', 'final_match_geometry', 'gap_label'])
 
 Ranui_sen_shortestroute_timestamp.head()
 
@@ -1379,12 +1392,308 @@ osmids = sample_shortestpath.osmid.unique()
 print(osmids)
 
 
+
 # START TIME, TAKE from shortest path id od. it
 print(sample_shortestpath.hour_origin.unique()) # same because it's one shortest path id
 print(sample_shortestpath.day_origin.unique())
 
 
 
+#%% map sample
+# Drop datetime columns (or convert them to string)
+sample_shortestpath_clean = sample_shortestpath.copy()
+for col in sample_shortestpath_clean.select_dtypes(include=["datetime64[ns]"]):
+    sample_shortestpath_clean[col] = sample_shortestpath_clean[col].astype(str)
+
+import folium
+import webbrowser
+import matplotlib.pyplot as plt
+import matplotlib.colors as mcolors
+
+# Ensure CRS
+sample_shortestpath_clean = sample_shortestpath_clean.to_crs(4326).reset_index(drop=True)
+
+# Add an ID column for coloring
+sample_shortestpath_clean["path_id"] = sample_shortestpath_clean.index.astype(str)
+
+# Build color map based on path_id
+unique_ids = sample_shortestpath_clean["path_id"].unique()
+cmap = plt.cm.get_cmap("tab20", len(unique_ids))
+color_map = {uid: mcolors.to_hex(cmap(i)) for i, uid in enumerate(unique_ids)}
+
+# Create folium map centered on first feature
+m = folium.Map(
+    location=[sample_shortestpath_clean.geometry.iloc[0].centroid.y,
+              sample_shortestpath_clean.geometry.iloc[0].centroid.x],
+    zoom_start=14,
+    tiles="CartoDB Positron"
+)
+
+# Add GeoJson layer with per-path color
+folium.GeoJson(
+    sample_shortestpath_clean,
+    name="sample_shortestpath",
+    style_function=lambda feature: {
+        "color": color_map[feature["properties"]["path_id"]],
+        "weight": 3,
+        "opacity": 0.8
+    }
+).add_to(m)
+
+# Add layer control
+folium.LayerControl().add_to(m)
+
+# Add legend
+legend_html = """
+<div style="
+position: fixed; 
+bottom: 50px; left: 50px; width: 150px; max-height: 300px; overflow-y: auto;
+background-color: white; 
+border:2px solid grey; z-index:9999; font-size:14px;
+padding: 10px;
+">
+<b>Path ID Legend</b><br>
+"""
+for uid, color in color_map.items():
+    legend_html += f'<i style="background:{color};width:12px;height:12px;display:inline-block;margin-right:5px;"></i>{uid}<br>'
+legend_html += "</div>"
+
+m.get_root().html.add_child(folium.Element(legend_html))
+
+# Save and open map
+map_path = "map.html"
+m.save(map_path)
+webbrowser.open(map_path)
+
+
+
+
+
+#%%
+import folium
+import webbrowser
+import matplotlib.pyplot as plt
+import matplotlib.colors as mcolors
+
+# Make a copy
+sample_shortestpath_clean = sample_shortestpath.copy()
+
+# Convert datetime columns to string
+for col in sample_shortestpath_clean.select_dtypes(include=["datetime64[ns]"]):
+    sample_shortestpath_clean[col] = sample_shortestpath_clean[col].astype(str)
+
+# Ensure CRS
+sample_shortestpath_clean = sample_shortestpath_clean.to_crs(4326).reset_index(drop=True)
+
+# Add an ID column for coloring
+sample_shortestpath_clean["path_id"] = sample_shortestpath_clean.index.astype(str)
+
+# Build color map based on path_id
+unique_ids = sample_shortestpath_clean["path_id"].unique()
+cmap = plt.cm.get_cmap("tab20", len(unique_ids))
+color_map = {uid: mcolors.to_hex(cmap(i)) for i, uid in enumerate(unique_ids)}
+
+# Create folium map centered on first feature
+m = folium.Map(
+    location=[sample_shortestpath_clean.geometry.iloc[0].centroid.y,
+              sample_shortestpath_clean.geometry.iloc[0].centroid.x],
+    zoom_start=14,
+    tiles="CartoDB Positron"
+)
+
+# Add GeoJson layer with per-path color and popup showing osmid
+folium.GeoJson(
+    sample_shortestpath_clean,
+    name="sample_shortestpath",
+    style_function=lambda feature: {
+        "color": color_map[feature["properties"]["path_id"]],
+        "weight": 3,
+        "opacity": 0.8
+    },
+    tooltip=folium.GeoJsonTooltip(
+        fields=["path_id", "osmid"],
+        aliases=["Path ID:", "OSM ID:"],
+        localize=True
+    )
+).add_to(m)
+
+folium.LayerControl().add_to(m)
+
+map_path = "map.html"
+m.save(map_path)
+webbrowser.open(map_path)
+
+
+
+
+#%%
+#%%
+# do not know where the start and where the origin of the path is
+# do have start and end node though. and times for origin and destination
+# start and end nodes are for each edge, not the full df
+# must look up the point_id for timestamps to also get geometry of origin and destination points
+
+#point_id_t_unix_df # for point_id geometries
+
+#print(sample_shortestpath.origin_point_id_t_lookup.nunique())
+#print(sample_shortestpath.destination_point_id_t_lookup.nunique())
+
+origin_geom = sample_shortestpath.origin_point_id_t_lookup.unique()[0]
+dest_geom = sample_shortestpath.destination_point_id_t_lookup.unique()[0]
+print(origin_geom)
+print(dest_geom)
+
+# get a gdf only of these two geometries
+sample_od = point_id_t_unix_df[point_id_t_unix_df['point_id_t_lookup'].isin([origin_geom, dest_geom])]
+
+
+# rename last to origin and first to destination for better redability
+import numpy as np
+
+sample_od['originDestination'] = np.where(
+    sample_od['gap_label'] == 'last', 'origin',
+    np.where(
+        sample_od['gap_label'] == 'first', 'destination',
+        np.nan
+    )
+)
+
+sample_od
+# now add this  to the map 
+# origin destination label would be useful
+
+#%%
+
+import folium
+import webbrowser
+import matplotlib.pyplot as plt
+import matplotlib.colors as mcolors
+import pandas as pd
+
+# --- Ensure CRS is in 4326 (lat/lon) ---
+sample_shortestpath_clean = sample_shortestpath_clean.to_crs(4326).reset_index(drop=True)
+sample_od = sample_od.to_crs(4326).reset_index(drop=True)
+
+# --- Add ID column for line coloring ---
+sample_shortestpath_clean["path_id"] = sample_shortestpath_clean.index.astype(str)
+
+# --- Build color map for lines ---
+unique_ids = sample_shortestpath_clean["path_id"].unique()
+line_cmap = plt.cm.get_cmap("tab20", len(unique_ids))
+line_color_map = {uid: mcolors.to_hex(line_cmap(i)) for i, uid in enumerate(unique_ids)}
+
+# --- Build color map for points ---
+od_unique = sample_od["originDestination"].dropna().unique()
+od_cmap = plt.cm.get_cmap("Set1", len(od_unique))
+od_color_map = {val: mcolors.to_hex(od_cmap(i)) for i, val in enumerate(od_unique)}
+
+# --- Create folium map centered on first line ---
+m = folium.Map(
+    location=[sample_shortestpath_clean.geometry.iloc[0].centroid.y,
+              sample_shortestpath_clean.geometry.iloc[0].centroid.x],
+    zoom_start=14,
+    tiles="CartoDB Positron"
+)
+
+# --- Add lines layer ---
+folium.GeoJson(
+    sample_shortestpath_clean,
+    name="Shortest Paths",
+    style_function=lambda feature: {
+        "color": line_color_map[feature["properties"]["path_id"]],
+        "weight": 3,
+        "opacity": 0.8
+    },
+    tooltip=folium.GeoJsonTooltip(
+        fields=["path_id", "osmid"],
+        aliases=["Path ID:", "OSM ID:"],
+        localize=True
+    )
+).add_to(m)
+
+# --- Add points layer ---
+for _, row in sample_od.iterrows():
+    origin_dest = row["originDestination"]
+    if pd.notna(origin_dest):
+        folium.CircleMarker(
+            location=[row["final_match_geometry"].y, row["final_match_geometry"].x],  # access geometry column directly
+            radius=5,
+            color=od_color_map[origin_dest],
+            fill=True,
+            fill_opacity=0.8,
+            popup=f"OriginDestination: {origin_dest}"
+        ).add_to(m)
+
+# --- Add layer control ---
+folium.LayerControl().add_to(m)
+
+# --- Save and open map ---
+map_path = "map.html"
+m.save(map_path)
+webbrowser.open(map_path)
+
+
+
+#%% add information on origin destination to data
+def add_odid_and_origin_dest(group):
+    group = group.reset_index(drop=True)  # reset index per osmid
+    group['odid_id'] = group.index.astype(str)
+    group['OriginDestination'] = np.nan  # default NaN
+    if len(group) > 0:
+        group.loc[0, 'OriginDestination'] = 'origin'
+        group.loc[len(group) - 1, 'OriginDestination'] = 'destination'
+    return group
+
+# Apply to each osmid group
+sample_shortestpath = sample_shortestpath.groupby('shortest_path_id_od', group_keys=False).apply(add_odid_and_origin_dest)
+sample_shortestpath
+
+#%% update full data
+# add info on origin and destination edge to df
+Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp.groupby('shortest_path_id_od', group_keys=False).apply(add_odid_and_origin_dest)
+Ranui_sen_shortestroute_timestamp
+
+#%% all the data I need to look up speeds for this user on each osmid: sample_shortestpath
+# space syn traj based on speed
+# speeds of interest are in 
+# (a) individual trajcetories: median_speed_osmid
+
+# (b) TomTom Stats: TomTom_speedsedges_final
+
+# (c) AT SpeedLimit: akl_speedlimits_matched_final_final
+
+# need osmid, hour_orign, and uid
+osmids = sample_shortestpath.osmid.unique()
+print(osmids)
+
+uid = sample_shortestpath.uid.unique()[0]
+print(uid)
+
+speed_hour = sample_shortestpath.hour_origin.unique()[0]
+print(speed_hour) # same because it's one shortest path id
+print(sample_shortestpath.day_origin.unique())
+
+# interested in median speed by user on osmid during that hour (for now) - u_median_speed_kmh_onOSMID
+speed_info_onOsmid = median_speed_osmid[
+    (median_speed_osmid['uid'] == uid) &
+    (median_speed_osmid['hour_origin'] == speed_hour) &
+    (median_speed_osmid['osmid'].isin(osmids))
+]
+speed_info_onOsmid # speed info for each osmid for this hour and user
+# and has info on how many observations went into calculating the median speed
+
+# interested in this column: u_median_speed_kmh_onOSMID
+#look at all vs user based median
+speed_info_onOsmid[['osmid', 'all_median_speed_kmh_onOSMID', 'alln_obs', 'u_median_speed_kmh_onOSMID', 'u_n_obs']]
+# --> this users median speed is higher than the overall median on all three osmid for the average during this time of day
+
+# based on speed and length, calculate distance between points
+# it's the median speed someone drives on that road segment
+# I have the length of the osmid, but the actual edge might be shorter - does this matter?
+# 'length' vs length calculated based on geometry column
+
+# look at regularity later
+# based on sampling rate - can remove points accoridingly?
 
 
 #%% how to handle lists of osmids in the osmid column
