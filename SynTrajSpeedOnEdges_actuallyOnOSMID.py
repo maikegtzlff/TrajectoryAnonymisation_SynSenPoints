@@ -1748,6 +1748,360 @@ syn_points_gdf = gpd.GeoDataFrame({
 syn_points_gdf # must add attributes of these trajectory points
 
 #%% map these points onto the shortest path
+import folium
+import webbrowser
+import matplotlib.pyplot as plt
+import matplotlib.colors as mcolors
+import pandas as pd
+
+# --- Ensure CRS is in 4326 (lat/lon) ---
+sample_shortestpath_clean = sample_shortestpath_clean.to_crs(4326).reset_index(drop=True)
+syn_points_gdf = syn_points_gdf.to_crs(4326).reset_index(drop=True)
+
+# --- Add ID column for line coloring ---
+sample_shortestpath_clean["path_id"] = sample_shortestpath_clean.index.astype(str)
+
+# --- Build color map for lines ---
+unique_ids = sample_shortestpath_clean["path_id"].unique()
+line_cmap = plt.cm.get_cmap("tab20", len(unique_ids))
+line_color_map = {uid: mcolors.to_hex(line_cmap(i)) for i, uid in enumerate(unique_ids)}
+
+# --- Build color map for points ---
+od_unique = sample_od["originDestination"].dropna().unique()
+od_cmap = plt.cm.get_cmap("Set1", len(od_unique))
+od_color_map = {val: mcolors.to_hex(od_cmap(i)) for i, val in enumerate(od_unique)}
+
+# --- Create folium map centered on first line ---
+m = folium.Map(
+    location=[sample_shortestpath_clean.geometry.iloc[0].centroid.y,
+              sample_shortestpath_clean.geometry.iloc[0].centroid.x],
+    zoom_start=14,
+    tiles="CartoDB Positron"
+)
+
+# --- Add lines layer ---
+folium.GeoJson(
+    sample_shortestpath_clean,
+    name="Shortest Paths",
+    style_function=lambda feature: {
+        "color": line_color_map[feature["properties"]["path_id"]],
+        "weight": 3,
+        "opacity": 0.8
+    },
+    tooltip=folium.GeoJsonTooltip(
+        fields=["path_id", "osmid"],
+        aliases=["Path ID:", "OSM ID:"],
+        localize=True
+    )
+).add_to(m)
+
+# --- Add points layer ---
+folium.GeoJson(
+    syn_points_gdf,
+    name="Synthetic Points",
+    marker=folium.CircleMarker(radius=2),  # optional styling
+    tooltip=folium.GeoJsonTooltip(
+        fields=["time_sec_sinceOrigin"],  # replace with a column you want to show
+        aliases=["Point ID:"],
+        localize=True
+    ),
+    style_function=lambda feature: {
+        "color": "red",  # point color
+        "fillColor": "red",
+        "weight": 2,
+        "fillOpacity": 0.8,
+    }
+).add_to(m)
+
+# --- Add layer control ---
+folium.LayerControl().add_to(m)
+
+# --- Save and open map ---
+map_path = "map.html"
+m.save(map_path)
+webbrowser.open(map_path)
+
+
+
+#%% update code so that distance gets carried over to next segment
+all_points = []
+all_times_unix = []
+all_times = []
+all_osmids = []
+all_speeds = []
+
+unix_current_time = origin_unix_timestamp
+current_time = 0
+leftover_distance = 0  # distance carried over from previous segment
+
+for idx, row in sample_shortestpath_speed.iterrows():
+    line = row.geometry
+    speed_mps = row.u_median_speed_ms_onOSMID / 3.6
+    segment_length = line.length
+    spacing = speed_mps * syn_sinterval  # distance between points
+
+    # start at leftover_distance + spacing, skip first point if first segment
+    distances = list(range(int(spacing - int(leftover_distance)), int(segment_length), int(spacing)))
+    
+    for d in distances:
+        all_points.append(line.interpolate(d))
+        all_times_unix.append(unix_current_time)
+        unix_current_time += syn_sinterval
+        all_times.append(current_time)
+        current_time += syn_sinterval
+        all_osmids.append(row.osmid)
+        all_speeds.append(row.u_median_speed_ms_onOSMID)
+    
+    # compute leftover for next segment
+    leftover_distance = segment_length - (distances[-1] if distances else 0)
+
+
+syn_points_gdf = gpd.GeoDataFrame({
+    "geometry": all_points,
+    "unix": all_times_unix,
+    "time_sec_sinceOrigin": all_times,
+    "osmid": all_osmids,
+    "speed_kmh": all_speeds
+}, crs=sample_shortestpath_speed.crs)
+
+
+syn_points_gdf # needs more attibutes
+# what would be attributes that are missing?
+# look at attributes of cloaked trajectories (the hsensitive points have not been removed yet)
+# could look at gdf_orig_mapmatched.cloaking.unique() - sensitive are the points that will get cloaked
+# does this have a shortest path od id? how do i link the new trajectories back to the raw ones
+
+
+
+
+
+
+#%% map with legend
+# add omid for each edge
+import pandas as pd
+
+# Count how often each osmid appears
+counts = sample_shortestpath_clean["osmid"].value_counts()
+
+# Add a counter for duplicates
+sample_shortestpath_clean["dup_idx"] = (
+    sample_shortestpath_clean.groupby("osmid").cumcount() + 1
+)
+
+# Build path_id: keep osmid if unique, otherwise add suffix
+sample_shortestpath_clean["edge_id"] = sample_shortestpath_clean.apply(
+    lambda row: str(row["osmid"]) if counts[row["osmid"]] == 1 else f"{row['osmid']}_{row['dup_idx']}",
+    axis=1
+)
+
+# Drop helper column if not needed
+sample_shortestpath_clean = sample_shortestpath_clean.drop(columns="dup_idx")
+
+
+
+#%% static map with legend
+#%% static map with CartoDB Positron basemap + legend
+
+#%% for now: randomly remove 80/90% of the points to downsample
+import matplotlib.pyplot as plt
+import matplotlib.colors as mcolors
+import geopandas as gpd
+import contextily as ctx
+import matplotlib.lines as mlines
+from matplotlib_scalebar.scalebar import ScaleBar
+import string
+
+# set downsamling rate
+random_downsampling_per = 20
+random_downsampling = random_downsampling_per/100
+
+# --- Reproject GeoDataFrames to Web Mercator (EPSG:3857) ---
+lines_gdf_proj = sample_shortestpath_clean.to_crs(3857)
+points_gdf_proj_full = syn_points_gdf.to_crs(3857)
+
+# --- Prepare line color map ---
+unique_ids = lines_gdf_proj["edge_id"].unique()
+line_cmap = plt.cm.get_cmap("tab20", len(unique_ids))
+line_color_map = {uid: mcolors.to_hex(line_cmap(j)) for j, uid in enumerate(unique_ids)}
+
+# --- Create figure with 2x4 grid ---
+fig, axs = plt.subplots(2, 4, figsize=(20, 10))
+axs = axs.flatten()
+
+# Capital letters for subplot labels (A–H)
+labels = list(string.ascii_uppercase)[:len(axs)]
+
+# --- Plot each iteration ---
+for i, (ax, label) in enumerate(zip(axs, labels), start=1):
+    # Take a random 20% sample of points
+    syn_points_sampled = points_gdf_proj_full.sample(frac=random_downsampling, random_state=i).reset_index(drop=True)
+    
+    # Plot lines
+    for uid, geom in zip(lines_gdf_proj["edge_id"], lines_gdf_proj.geometry):
+        color = line_color_map[uid]
+        gpd.GeoSeries([geom], crs=3857).plot(ax=ax, color=color, linewidth=25, zorder=1)
+
+    # Plot points
+    syn_points_sampled.plot(ax=ax, color="red", markersize=30, zorder=2)
+    
+    # Add basemap: only last subplot gets attribution
+    if i == len(axs):
+        ctx.add_basemap(ax, source=ctx.providers.CartoDB.Positron, crs=3857, attribution='© OpenStreetMap contributors, © CartoDB')
+    else:
+        ctx.add_basemap(ax, source=ctx.providers.CartoDB.Positron, crs=3857)
+
+    # Add box label in upper-left corner
+    ax.text(
+        0.02, 0.98, f"{label}", transform=ax.transAxes,
+        fontsize=16, fontweight='bold', va='top', ha='left',
+        bbox=dict(facecolor='white', edgecolor='black', boxstyle='round,pad=0.3')
+    )
+    
+    ax.set_axis_off()
+
+# --- Add main figure title closer to grid ---
+fig.suptitle(f"downsampled synthetic trajectories - random {random_downsampling_per}% of originally 1-second intervals", 
+             fontsize=16, y=0.92)
+
+# --- Add combined legend at bottom with bigger font ---
+handles = []
+labels_legend = []
+
+# Lines
+for uid, color in line_color_map.items():
+    handles.append(mlines.Line2D([], [], color=color, linewidth=3))
+    labels_legend.append(f"edge {uid}")
+
+# Points
+point_handle = plt.scatter([], [], color="red", s=30)
+handles.append(point_handle)
+labels_legend.append("Synthetic Points")
+
+fig.legend(
+    handles, labels_legend, title="Legend",
+    loc='lower center', ncol=6, fontsize=12, title_fontsize=14, frameon=True,
+    bbox_to_anchor=(0.5, 0.03)
+)
+
+# --- Add scale bar to last subplot only ---
+scalebar = ScaleBar(1, units="m", location='lower right', length_fraction=0.25)
+axs[-1].add_artist(scalebar)
+
+# --- Adjust layout ---
+plt.tight_layout(rect=[0, 0.05, 1, 0.95])
+
+# --- Save figure ---
+output_grid_path = fr"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final\synthetic_trajpoints\maps\synthetic_points_{random_downsampling_per}percent_grid_2x4.png"
+plt.savefig(output_grid_path, dpi=300, bbox_inches="tight")
+plt.show()
+
+
+
+#%% same but downsampling applied to each osmid
+import matplotlib.pyplot as plt
+import matplotlib.colors as mcolors
+import geopandas as gpd
+import contextily as ctx
+import matplotlib.lines as mlines
+from matplotlib_scalebar.scalebar import ScaleBar
+import string
+
+# set downsamling rate
+random_downsampling_per = 10
+random_downsampling = random_downsampling_per/100
+
+# --- Reproject GeoDataFrames to Web Mercator (EPSG:3857) ---
+lines_gdf_proj = sample_shortestpath_clean.to_crs(3857)
+points_gdf_proj_full = syn_points_gdf.to_crs(3857)
+
+# --- Prepare line color map ---
+unique_ids = lines_gdf_proj["edge_id"].unique()
+line_cmap = plt.cm.get_cmap("tab20", len(unique_ids))
+line_color_map = {uid: mcolors.to_hex(line_cmap(j)) for j, uid in enumerate(unique_ids)}
+
+# --- Create figure with 2x4 grid ---
+fig, axs = plt.subplots(2, 4, figsize=(20, 10))
+axs = axs.flatten()
+
+# Capital letters for subplot labels (A–H)
+labels = list(string.ascii_uppercase)[:len(axs)]
+
+# --- Plot each iteration ---
+for i, (ax, label) in enumerate(zip(axs, labels), start=1):
+    # Take a random 20% sample of points
+    #syn_points_sampled = points_gdf_proj_full.sample(frac=random_downsampling, random_state=i).reset_index(drop=True)
+    syn_points_sampled = (
+        points_gdf_proj_full
+        .groupby("osmid", group_keys=False)  # keep it as a flat DataFrame
+        .apply(lambda g: g.sample(frac=random_downsampling, random_state=i))
+        .reset_index(drop=True)
+    )
+
+    # Plot lines
+    for uid, geom in zip(lines_gdf_proj["edge_id"], lines_gdf_proj.geometry):
+        color = line_color_map[uid]
+        gpd.GeoSeries([geom], crs=3857).plot(ax=ax, color=color, linewidth=25, zorder=1)
+
+    # Plot points
+    syn_points_sampled.plot(ax=ax, color="red", markersize=30, zorder=2)
+    
+    # Add basemap: only last subplot gets attribution
+    if i == len(axs):
+        ctx.add_basemap(ax, source=ctx.providers.CartoDB.Positron, crs=3857, attribution='© OpenStreetMap contributors, © CartoDB')
+    else:
+        ctx.add_basemap(ax, source=ctx.providers.CartoDB.Positron, crs=3857)
+
+    # Add box label in upper-left corner
+    ax.text(
+        0.02, 0.98, f"{label}", transform=ax.transAxes,
+        fontsize=16, fontweight='bold', va='top', ha='left',
+        bbox=dict(facecolor='white', edgecolor='black', boxstyle='round,pad=0.3')
+    )
+    
+    ax.set_axis_off()
+
+# --- Add main figure title closer to grid ---
+fig.suptitle(f"downsampled synthetic trajectories based on osmid - random {random_downsampling_per}% of originally 1-second intervals", 
+             fontsize=16, y=0.92)
+
+# --- Add combined legend at bottom with bigger font ---
+handles = []
+labels_legend = []
+
+# Lines
+for uid, color in line_color_map.items():
+    handles.append(mlines.Line2D([], [], color=color, linewidth=3))
+    labels_legend.append(f"edge {uid}")
+
+# Points
+point_handle = plt.scatter([], [], color="red", s=30)
+handles.append(point_handle)
+labels_legend.append("Synthetic Points")
+
+fig.legend(
+    handles, labels_legend, title="Legend",
+    loc='lower center', ncol=6, fontsize=12, title_fontsize=14, frameon=True,
+    bbox_to_anchor=(0.5, 0.03)
+)
+
+# --- Add scale bar to last subplot only ---
+scalebar = ScaleBar(1, units="m", location='lower right', length_fraction=0.25)
+axs[-1].add_artist(scalebar)
+
+# --- Adjust layout ---
+plt.tight_layout(rect=[0, 0.05, 1, 0.95])
+
+# --- Save figure ---
+output_grid_path = fr"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final\synthetic_trajpoints\maps\synthetic_points_{random_downsampling_per}percent_grid_2x4_osmid.png"
+plt.savefig(output_grid_path, dpi=300, bbox_inches="tight")
+plt.show()
+
+
+
+
+
+
+
 
 #%% add syn points to trajectories gdf, update unix timestamps after destination
 #%% then find next cloaked area, must update unix origin timestanps
