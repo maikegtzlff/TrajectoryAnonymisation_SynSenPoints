@@ -459,27 +459,42 @@ for df in fill_Ranui_sen_sroute_dfs_l:
                     
 
         else: 
-            print('user does not have any data on osmid, looking at other users')
+            print('user does not have any data on osmid, looking at other users on osmid')
             # (6) if there is no acceptable replacement, look at median of all users
             others_speed_info_onOsmid = median_speed_osmid[
                     (median_speed_osmid['hour_origin'] == speed_hour) &
                     (median_speed_osmid['osmid'].isin(missing_osmids_2)) # osmids that belong to one shortest_path_od_id
                 ]
             print('at least', len(others_speed_info_onOsmid), 'other users have info on edge at this time of day')
+            #print(others_speed_info_onOsmid)
 
             # create a new df
             selected_cols = ['osmid', 'hour_origin', 'alln_obs', 'all_median_speed_ms_onOSMID']
-            others_speed_info_onOsmid = others_speed_info_onOsmid[selected_cols].copy()
+            others_speed_info_onOsmid_final = others_speed_info_onOsmid[selected_cols].copy()
             # rename speed column
-            others_speed_info_onOsmid.rename(
+            others_speed_info_onOsmid_final.rename(
                 columns={"all_median_speed_ms_onOSMID": "u_median_speed_ms_onOSMID"},
                 inplace=True
             )
+            #print(others_speed_info_onOsmid_final)
+
 
 
             # attach to df
-            speed_info_onOsmid = pd.concat([speed_info_onOsmid, others_speed_info_onOsmid])
-            print(speed_info_onOsmid['u_median_speed_ms_onOSMID'].isna().any())
+            speed_info_onOsmid = pd.concat([speed_info_onOsmid, others_speed_info_onOsmid_final])
+            print(speed_info_onOsmid['u_median_speed_ms_onOSMID'].isna().any()) # False is good, means that there should not be any nan
+            print(speed_info_onOsmid) # False is good, means that there should not be any nan
+
+
+            #are there any unasigned osmids remaining?
+            print('are there any unasigned osmids remaining?')
+            missing_osmids_otthers_3 = list(set(missing_osmids_2) - set(speed_info_onOsmid['osmid']))
+            print('missing_osmids others round 3:', missing_osmids_otthers_3) # empty, no
+            # what if osmid came originally from a list? can we make shure the random value that's choden to represent the chain hase a speed value?
+            # eg 615308845
+
+
+
 
 
 
@@ -496,10 +511,29 @@ for df in fill_Ranui_sen_sroute_dfs_l:
     # (b3) attach speed data to df
     print(speed_info_onOsmid['u_median_speed_ms_onOSMID'].isna().any())
 
-    df_speed = df.merge(speed_info_onOsmid, on= 'osmid', how='left')
+    # check for missing osmid before merge
+    print('final check before merge')
+    # unique osmids in each DataFrame
+    osmids_in_df = set(df['osmid'].unique())
+    osmids_in_speedinfo = set(speed_info_onOsmid['osmid'].unique())
+
+    # which osmids are in df but not in speed_info_onOsmid
+    missing_osmids = osmids_in_df - osmids_in_speedinfo
+    print("osmids in df but missing from speed_info_onOsmid:", missing_osmids)
+
+    # optional: which osmids are extra in speed_info_onOsmid but not used in df
+    extra_osmids = osmids_in_speedinfo - osmids_in_df
+    print("osmids in speed_info_onOsmid but not in df:", extra_osmids)
+
+
+    df_speed = df.merge(speed_info_onOsmid, on= 'osmid', how='left') 
+    # EASZ FIX: only keep matching records ike how = inner?!
     if df_speed['u_median_speed_ms_onOSMID'].isna().any():
         print('must have not found replacement for a osmid')
         print(df_speed[df_speed['u_median_speed_ms_onOSMID'].isna()])
+
+        missing_osmids = df_speed.loc[df_speed['u_median_speed_ms_onOSMID'].isna(), 'osmid'].unique()
+        print("osmids in df but missing from speed_info_onOsmid after final mereg:", missing_osmids)
 
     # (b4) catch speeds that are nan and look at speed data from either the hour before or after
     # if there is no speed on the hour before/after, look at the median of other users of that hour
