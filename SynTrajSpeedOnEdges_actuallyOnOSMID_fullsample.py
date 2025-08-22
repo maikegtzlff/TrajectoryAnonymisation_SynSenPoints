@@ -118,10 +118,33 @@ TomTom_speedsedges_final[TomTom_speedsedges_final['osmid']==1110196485] # osmid 
 
 #%% AT data
 # Read Auckland speed limits
-akl_speedlimits_matched_final_final = pd.read_parquet(
+akl_speedlimits_matched_final_final = gpd.read_parquet(
     r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final/akl_speedlimits_edgesAssigned_osmid.parquet"
 )
 
+import re
+
+def parse_speed(val):
+    if isinstance(val, str) and 'Variable' in val:
+        # extract numbers from string
+        numbers = list(map(float, re.findall(r'\d+', val)))
+        if len(numbers) == 2:
+            return np.random.uniform(numbers[0], numbers[1])
+    try:
+        return float(val)
+    except:
+        return np.nan
+
+# Apply to column
+akl_speedlimits_matched_final_final['AT_ns_speed_limit_float'] = akl_speedlimits_matched_final_final['AT_ns_speed_limit'].apply(parse_speed)
+
+# speed must be in m per second, column of interest is AT_ns_speed_limit
+akl_speedlimits_matched_final_final['AT_ns_speed_limit_float_mps'] = (
+    akl_speedlimits_matched_final_final['AT_ns_speed_limit_float'] * (1000/3600)
+)
+# only interested in osmid and speed limit
+AT_speedlimits_mps = akl_speedlimits_matched_final_final[['osmid', 'AT_ns_speed_limit_float_mps']]
+AT_speedlimits_mps
 #%% 
 edges_network = gpd.read_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui/Edges.parquet")
 edges_network[edges_network['osmid']=='1110196485'] # 84m, no info on maxpseed
@@ -360,7 +383,9 @@ for df in fill_Ranui_sen_sroute_dfs_l:
                 print('missing_osmids round 4:', missing_osmids_4) 
 
                 # take speed from speed limit
-                osmid_speed_limit = df.loc[df['osmid'].isin(missing_osmids_4), ['maxspeed']].copy()
+                osmid_speed_limit = df.loc[df['osmid'].isin(missing_osmids_4), 
+                                ['osmid', 'maxspeed']  # include 'osmid' for reference
+                            ].copy()
                 print(type(osmid_speed_limit))
                 # all speed limit on osm data is 50..
                 # column of interest maxspeed
@@ -369,8 +394,8 @@ for df in fill_Ranui_sen_sroute_dfs_l:
                 if not osmid_speed_limit['maxspeed'].dropna().empty:
                     print('found an osm maxpseed')
                     print(osmid_speed_limit) # takes None as not na
-
-                    osmid_speed_limit.rename(columns={'maxspeed': 'u_median_speed_ms_onOSMID'}, inplace=True)
+                    print('maxpseed is in kmhh, confert to mps')
+                    osmid_speed_limit['u_median_speed_ms_onOSMID'] = osmid_speed_limit['maxspeed'] / 3.6
                     # add data to df
                     speed_info_onOsmid = pd.concat([speed_info_onOsmid, osmid_speed_limit], ignore_index=True)
 
@@ -389,9 +414,22 @@ for df in fill_Ranui_sen_sroute_dfs_l:
                         print('must look at AT')
                         print('missing_osmids for AT:', missing_osmids_4) 
 
-                        AT_speed = akl_speedlimits_matched_final_final['osmid'].isin(missing_osmids_4).any()
+                        AT_speed = AT_speedlimits_mps['osmid'].isin(missing_osmids_4).any()
                         if AT_speed:
-                            print('potentially found AT speed limit match')
+                            print('found an AT speed limit match')
+                            # set 'median' speed of osmid to speed limit
+                            AT_speedlimits_mps_osmid = AT_speedlimits_mps.loc[
+                                AT_speedlimits_mps['osmid'].isin(missing_osmids_4), 
+                                ['osmid', 'AT_ns_speed_limit_float_mps']  # include 'osmid' for reference
+                            ].copy()
+                            AT_speedlimits_mps_osmid.rename(columns={'AT_ns_speed_limit_float_mps': 'u_median_speed_ms_onOSMID'}, inplace=True)
+
+                            # attach to data
+                            speed_info_onOsmid = pd.concat([speed_info_onOsmid, AT_speedlimits_mps_osmid], ignore_index=True)
+                            
+
+
+
                         
                         else:
                             print('FIX FOR NOW: DROP OSMID PATH')
