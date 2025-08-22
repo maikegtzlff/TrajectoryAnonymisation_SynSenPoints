@@ -395,8 +395,7 @@ for df in fill_Ranui_sen_sroute_dfs_l:
                     print('found an osm maxpseed')
                     print(osmid_speed_limit) # takes None as not na
                     print('maxpseed is in kmhh, confert to mps')
-                    osmid_speed_limit['u_median_speed_ms_onOSMID'] = osmid_speed_limit['maxspeed'] / 3.6
-                    # add data to df
+                    osmid_speed_limit['u_median_speed_ms_onOSMID'] = osmid_speed_limit['maxspeed'].astype(float) / 3.6                    # add data to df
                     speed_info_onOsmid = pd.concat([speed_info_onOsmid, osmid_speed_limit], ignore_index=True)
 
 
