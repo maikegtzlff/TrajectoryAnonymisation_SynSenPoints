@@ -27,7 +27,6 @@ split_tid_Ranui_sen_shortestroute_timestamp = Ranui_sen_shortestroute_timestamp[
 # need an identifier (point_id) and split the raw trajectory
 
 
-
 #%% import speed data
 #%%  Read  speeds by osmid
 speed_input_path = r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final\ranui_speed_shortestpathedges_speedOnOsmid.parquet"
@@ -37,6 +36,18 @@ speedOnOsmid_df = pd.read_parquet(speed_input_path)
 # speedOnOsmid_df['speed_ms'] = speedOnOsmid_df['speed_kmh'] / 3.6 
 # update file
 # speedOnOsmid_df.to_parquet(speed_input_path, engine="pyarrow", index=False)
+
+#%% have a df to lookup maxspeed
+speedOnOsmid_df_maxspeed = speedOnOsmid_df.drop_duplicates('osmid')
+
+print(len(speedOnOsmid_df_maxspeed))
+speedOnOsmid_df_maxspeed['maxspeed'] = pd.to_numeric(speedOnOsmid_df_maxspeed['maxspeed'], errors='coerce')
+speedOnOsmid_df_maxspeed = speedOnOsmid_df_maxspeed.dropna(subset=['maxspeed'])
+print(len(speedOnOsmid_df_maxspeed)) # lost some osmid
+
+# only keep columns of interest
+speedOnOsmid_df_maxspeed = speedOnOsmid_df_maxspeed[['osmid', 'maxspeed']].copy()
+speedOnOsmid_df_maxspeed.maxspeed.unique() # all 50...
 
 #%% get medians etc for osmid and hour
 # want median speed on osmid by uid and hour_origin, not taking day of week into account yet
@@ -72,6 +83,10 @@ median_speed_all = (
 
 # merge the user info to the all, many to many
 median_speed_osmid = median_speed_all.merge(median_speed_u, on = ['osmid', 'hour_origin'], how='outer')
+# 'outer' to keep all data, but
+# median_speed_osmid.u_median_speed_ms_onOSMID.isna().any() 
+# returns False
+# i.e. each user has a speed on each osmid?? 
 
 # export
 output_fp = r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final\Speedlookup_median_speed_osmid.parquet"
@@ -91,7 +106,99 @@ median_speed_osmid
 # (a) individual trajcetories: median_speed_osmid
     # for later
     # (b) TomTom Stats: TomTom_speedsedges_final
+TomTom_speedsedges_final = pd.read_parquet(
+    r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final/TomTom_Ranui_matched_alltimes_medianedge_osmid.parquet"
+)
+TomTom_speedsedges_final.head()
     # (c) AT SpeedLimit: akl_speedlimits_matched_final_final
+
+#%% debugging look a specific osmid up
+TomTom_speedsedges_final[TomTom_speedsedges_final['osmid']==1110196485] # osmid not in sample
+
+
+#%% AT data
+# Read Auckland speed limits
+akl_speedlimits_matched_final_final = pd.read_parquet(
+    r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui\final/akl_speedlimits_edgesAssigned_osmid.parquet"
+)
+
+#%% 
+edges_network = gpd.read_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\output\Ranui/Edges.parquet")
+edges_network[edges_network['osmid']=='1110196485'] # 84m, no info on maxpseed
+# also no name
+# if there is no info on maxspeed we can assume they dirve at the inner city limit?
+# or drop that osmid, accept it as gap?
+#%%
+import geopandas as gpd
+import matplotlib.pyplot as plt
+import contextily as ctx
+
+# Subset the edge with the osmid
+edge = edges_network[edges_network['osmid'] == '1110196485']
+
+# Ensure it's in Web Mercator (EPSG:3857) for contextily
+edge_3857 = edge.to_crs(epsg=3857)
+
+# Plot
+fig, ax = plt.subplots(figsize=(10, 10))
+edge_3857.plot(ax=ax, color='red', linewidth=3, label='Edge 1110196485')
+
+# Add basemap
+ctx.add_basemap(ax, source=ctx.providers.CartoDB.Positron)
+
+ax.set_axis_off()
+ax.set_title("Edge with OSMID 1110196485", fontsize=14)
+plt.legend()
+plt.show()
+
+#%%
+import folium
+import geopandas as gpd
+import tempfile
+import webbrowser
+
+# Subset your edge
+edge = edges_network[edges_network['osmid'] == '1110196485']
+edge_wgs84 = edge.to_crs(epsg=4326)
+
+# Center map
+center = edge_wgs84.geometry.centroid.iloc[0]
+m = folium.Map(location=[center.y, center.x], zoom_start=16)
+
+# Add the edge
+for geom in edge_wgs84.geometry:
+    if geom.geom_type == 'LineString':
+        folium.PolyLine([(y, x) for x, y in geom.coords], color='red', weight=5).add_to(m)
+    elif geom.geom_type == 'MultiLineString':
+        for line in geom:
+            folium.PolyLine([(y, x) for x, y in line.coords], color='red', weight=5).add_to(m)
+
+# Save to a temporary file and open in browser
+with tempfile.NamedTemporaryFile(suffix='.html', delete=False) as tmp:
+    m.save(tmp.name)
+    webbrowser.open(f'file://{tmp.name}')
+
+
+#%%
+Ranui_sen_shortestroute_timestamp[Ranui_sen_shortestroute_timestamp['osmid']=='d_sp']
+#%% where is this osmid coming from??
+# part of this shortest path 172_179_20200516_fb81403777a9bb326af83b6132c747d414ab0a12
+d_sp = Ranui_sen_shortestroute_timestamp[Ranui_sen_shortestroute_timestamp['shortest_path_id_od']=='172_179_20200516_fb81403777a9bb326af83b6132c747d414ab0a12']
+print(d_sp.osmid.unique()) # first osmid. weird
+d_sp # osmid 1110196485 is the first one, meaning we can skip it easily
+#%% look at length of this osmi
+Ranui_sen_shortestroute_timestamp[Ranui_sen_shortestroute_timestamp['osmid']]
+
+
+
+
+
+
+
+
+
+
+
 
 
 #%%(1) get trajectory points on shorstest path - 1 sec interval and distance carried over to next segment
@@ -160,22 +267,206 @@ for df in fill_Ranui_sen_sroute_dfs_l:
     # has info on speed and whether there is speed info for this hour by this user available
     
     # how should we handle situations where there is no speed info for this user and time available for a segment (osmid)?
-    # (1) check whether user has any data on this segment
-    # (2) find the data that is closest to speed_hour
-    # (3) decide on an accaptable range to speed_hour
-    # (4) replace speed with that value
-    
-    # (5) if there is no acceptable replacement, look at median of all users
-    # (6) if empty for that hour: look at closest median
+    # check whether there is data for all osmids
+    if not set(osmids).issubset(set(speed_info_onOsmid['osmid'])):
+        print('no speed for at least one osmid')
+        # get the osmid of osmids that would result in nan speed after merge
+        missing_osmids = list(set(osmids) - set(speed_info_onOsmid['osmid']))
+        print('missing_osmids:', missing_osmids)
 
-    # (7) if there is no data base it on the speed limit
+        # (1) check whether user has any data on this segment at any time
+        replacement_speeds = median_speed_osmid[
+            (median_speed_osmid['uid'] == uid) &
+            (median_speed_osmid['osmid'].isin(missing_osmids)) 
+        ]
+
+        if not replacement_speeds.empty:
+            print('user has data on osmid')
+            # (2) for each osmid, find the data that is closest to speed_hour
+            nearest_speed = replacement_speeds.loc[
+                replacement_speeds.groupby("osmid")["hour_origin"]
+                .apply(lambda s: (s - speed_hour).abs().idxmin())
+            ]
+            # (3) decide on an accaptable range to speed_hour
+            hour_tolerance = 1 # plus or minus
+            nearest_speed["diff_to_speed_hour"] = (nearest_speed["hour_origin"] - speed_hour).abs()
+            valid_nearest_speed = nearest_speed[nearest_speed["diff_to_speed_hour"] <= 1]
+
+            # (4) replace speed with that value i.e. attach to original df where osmid was missing
+            speed_info_onOsmid = pd.concat([speed_info_onOsmid, valid_nearest_speed])
+            
+            # (5) check whether all speeds have been assigned
+            if len(nearest_speed) != len(valid_nearest_speed): # i.e., rows have been dropped
+                print('data was not within one hour tolerance')
+
+                # figure out which osmid is missing
+                missing_osmids_2 = list(set(osmids) - set(speed_info_onOsmid['osmid']))
+                print('missing_osmids round 2:', missing_osmids_2)
+
+                # (5a) must find speed info from other sources
+                print('looking at data from other users at that hour on osmid')
+                # must loose uid when looking up the osmid to work with average from other users
+                # look at all_median_speed_ms_onOSMID
+                others_speed_info_onOsmid = median_speed_osmid[
+                    (median_speed_osmid['hour_origin'] == speed_hour) &
+                    (median_speed_osmid['osmid'].isin(missing_osmids_2)) # osmids that belong to one shortest_path_od_id
+                ]
+
+                # create a new df
+                selected_cols = ['osmid', 'hour_origin', 'alln_obs', 'all_median_speed_ms_onOSMID']
+                others_speed_info_onOsmid = others_speed_info_onOsmid[selected_cols].copy()
+                # rename speed column
+                others_speed_info_onOsmid.rename(
+                    columns={"all_median_speed_ms_onOSMID": "u_median_speed_ms_onOSMID"},
+                    inplace=True
+                )
+                print('found data from other users on segment at this hour')
+                print(others_speed_info_onOsmid)
+
+
+                # attach to df
+                speed_info_onOsmid = pd.concat([speed_info_onOsmid, others_speed_info_onOsmid])
+                print(speed_info_onOsmid['u_median_speed_ms_onOSMID'].isna().any())
+
+
+                # (5b) if empty for that hour: look at closest median from other users
+                # still missing osmids?
+                missing_osmids_3 = list(set(osmids) - set(speed_info_onOsmid['osmid']))
+                print('missing_osmids round 3:', missing_osmids_3)
+
+                # look at hour before/after
+                # (2) for each osmid, find the data that is closest to speed_hour
+                replacement_speeds_all = median_speed_osmid[
+                    (median_speed_osmid['osmid'].isin(missing_osmids_3)) 
+                ]
+                nearest_speed_all = replacement_speeds_all.loc[
+                    replacement_speeds_all.groupby("osmid")["hour_origin"]
+                    .apply(lambda s: (s - speed_hour).abs().idxmin())
+                ]
+                # (3) decide on an accaptable range to speed_hour
+                nearest_speed_all["diff_to_speed_hour"] = (nearest_speed_all["hour_origin"] - speed_hour).abs()
+                valid_nearest_speed_all = nearest_speed_all[nearest_speed_all["diff_to_speed_hour"] <= 1]
+                # rreplace the user speciifc speed with the median of all becuase we are interested in the median of all here
+                valid_nearest_speed_all['u_median_speed_ms_onOSMID'] = valid_nearest_speed_all['all_median_speed_ms_onOSMID']
+
+                # (4) replace speed with that value i.e. attach to original df where osmid was missing
+                print(speed_info_onOsmid.columns)
+                print(valid_nearest_speed_all.columns)
+
+                speed_info_onOsmid = pd.concat([speed_info_onOsmid, valid_nearest_speed_all], ignore_index=True)
+
+                # check whether tehre are still osmid speed values missing
+                missing_osmids_4 = list(set(osmids) - set(speed_info_onOsmid['osmid']))
+                print('missing_osmids round 4:', missing_osmids_4) 
+
+                # take speed from speed limit
+                osmid_speed_limit = df.loc[df['osmid'].isin(missing_osmids_4), ['maxspeed']].copy()
+                print(type(osmid_speed_limit))
+                # all speed limit on osm data is 50..
+                # column of interest maxspeed
+                #if not osmid_speed_limit.empty: # doesn't work because it counts a missing value as not empty
+                # drop nas first
+                if not osmid_speed_limit['maxspeed'].dropna().empty:
+                    print('found an osm maxpseed')
+                    print(osmid_speed_limit) # takes None as not na
+
+                    osmid_speed_limit.rename(columns={'maxspeed': 'u_median_speed_ms_onOSMID'}, inplace=True)
+                    # add data to df
+                    speed_info_onOsmid = pd.concat([speed_info_onOsmid, osmid_speed_limit], ignore_index=True)
+
+
+                
+                else:
+                    print('no osm max speed, look at TomTom')
+                    print('missing_osmids for TomTom:', missing_osmids_4) # already empt
+
+                    # look at TomTom
+                    TomTom_speed = TomTom_speedsedges_final['osmid'].isin(missing_osmids_4).any()
+                    if TomTom_speed:
+                        print('potentially found TomTom stats match')
+                    
+                    else: # look at AT 
+                        print('must look at AT')
+                        print('missing_osmids for AT:', missing_osmids_4) 
+
+                        AT_speed = akl_speedlimits_matched_final_final['osmid'].isin(missing_osmids_4).any()
+                        if AT_speed:
+                            print('potentially found AT speed limit match')
+                        
+                        else:
+                            print('FIX FOR NOW: DROP OSMID PATH')
+                            print('missing_osmids after AT:', missing_osmids_4) 
+                            print('checking whether problematic osmid is first or last in df --> easy to drop')
+                            df = df.reset_index(drop=True)
+                            osmid_col = df['osmid'].astype(str)
+                            print("missing_osmids_4 test:", missing_osmids_4)
+                            
+                            for i in missing_osmids_4:
+                                i_str = str(i)
+                                matches = osmid_col == i_str
+                                print(f"Checking {i_str}: found any? {matches.any()}")
+                                if not matches.any():
+                                    print(f"{i_str} is not in the DataFrame")
+                                    continue
+                                
+                                pos = matches.idxmax()  # first occurrence
+                                if pos == 0 or pos == len(df) - 1:
+                                    location = "first row" if pos == 0 else "last row"
+                                    print(f"{i_str} is in the {location}, will drop osmid from shortest path")
+                                    df = df[df['osmid'] != i]
+                                else:
+                                    print(f"{i_str} is somewhere in the middle (row {pos})")
+
+
+
+                    
+
+        else: 
+            print('user does not have any data on osmid, looking at other users')
+            # (6) if there is no acceptable replacement, look at median of all users
+            others_speed_info_onOsmid = median_speed_osmid[
+                    (median_speed_osmid['hour_origin'] == speed_hour) &
+                    (median_speed_osmid['osmid'].isin(missing_osmids_2)) # osmids that belong to one shortest_path_od_id
+                ]
+            print('at least', len(others_speed_info_onOsmid), 'other users have info on edge at this time of day')
+
+            # create a new df
+            selected_cols = ['osmid', 'hour_origin', 'alln_obs', 'all_median_speed_ms_onOSMID']
+            others_speed_info_onOsmid = others_speed_info_onOsmid[selected_cols].copy()
+            # rename speed column
+            others_speed_info_onOsmid.rename(
+                columns={"all_median_speed_ms_onOSMID": "u_median_speed_ms_onOSMID"},
+                inplace=True
+            )
+
+
+            # attach to df
+            speed_info_onOsmid = pd.concat([speed_info_onOsmid, others_speed_info_onOsmid])
+            print(speed_info_onOsmid['u_median_speed_ms_onOSMID'].isna().any())
+
+
+
+            # (7) if empty for that hour: look at closest median from other users
+
+        # (8) if there is no data base it on the speed limit
+
+        # (9 otherwise drop shortest path - FOR NOW)
+
+        # (9) don't forget to append the replacement data to speed_info_onOsmid
 
 
 
     # (b3) attach speed data to df
+    print(speed_info_onOsmid['u_median_speed_ms_onOSMID'].isna().any())
+
     df_speed = df.merge(speed_info_onOsmid, on= 'osmid', how='left')
+    if df_speed['u_median_speed_ms_onOSMID'].isna().any():
+        print('must have not found replacement for a osmid')
+        print(df_speed[df_speed['u_median_speed_ms_onOSMID'].isna()])
+
     # (b4) catch speeds that are nan and look at speed data from either the hour before or after
     # if there is no speed on the hour before/after, look at the median of other users of that hour
+    # nan speeds would only show up now
 
 
 
