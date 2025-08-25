@@ -372,6 +372,431 @@ not_points = ~d_syn_points_gdf_all.geometry.apply(lambda g: isinstance(g, Point)
 if not_points.any():
     print("Some geometries are not Points:")
     print(d_syn_points_gdf_all[not_points])
-# ALL POINTS ARE POINTS
+# ALL POINTS ARE POINTS - good
+
+#%% export synthetic points
+d_syn_points_gdf_all.to_parquet(r"D:\paper2\Data\Output\Ranui_cloaked_2sig100150\syntraj_forFilling.parquet")
+
+#%% quickly look at raw trajectories for point_lookup and to remove sensitive points
+traj_mapmatched = gpd.read_parquet(r"D:\paper2\Data\Output\Ranui_cloaked_2sig100150\Ranui_attributes_all_mapmatched_final_Aug12.parquet/Ranui_attributes_all_mapmatched_final_Aug12.parquet")
+print(len(traj_mapmatched)) # 162,677
+print(traj_mapmatched.uid.nunique()) # all 5 users
+print(traj_mapmatched.columns) # has the sensitive cloaking column, has the point_id_t column
+traj_mapmatched.head()
+# final_match_geometry is the important column
+
+#%%
+print(traj_mapmatched.reason_no_nearest_valid_point_id_t.unique())
+traj_mapmatched[["point_id", "point_id_t", "nearest_valid_point_id_t", "reason_no_nearest_valid_point_id_t"]].head()
+
+# no pointid_t_lookup lookup column
+# do i need the nearest_valid_point_id_t now?
+
+#%% what does a look up column consists of?
+fill_Ranui_sen_sroute_dfs_l[0].head().origin_point_id_t_lookup.unique()
+# point_id_t plus tid
+
+#%% add point_id lookups
+traj_mapmatched['point_id_t_lookup'] = traj_mapmatched['point_id_t'].astype(str) + '_' + traj_mapmatched['tid'].astype(str)
+d_syn_points_gdf_all['point_id_t_lookup'] = d_syn_points_gdf_all['syn_point_id'].astype(str) + '_' + d_syn_points_gdf_all['tid'].astype(str)
+
+#%% do the cloaking, i.e., remove sensitive points
+traj_mapmatched_cloaked = traj_mapmatched[traj_mapmatched['cloaking'].isna()].copy()
+traj_mapmatched_cloaked.head()
+
+#%% concat sensitive points to raw trajectories
+# look at columns first
+print(traj_mapmatched_cloaked.columns)
+print(d_syn_points_gdf_all.columns)
+
+#%%
+traj_mapmatched_cloaked.final_match_geometry.isna().any()
+#%%
+print(len(traj_mapmatched) - len(traj_mapmatched_cloaked), "sensitive points removed")
+# 107,815 points removed because they are classed as sensitive
+
+traj_mapmatched_nonangeom = traj_mapmatched.dropna(subset=["final_match_geometry"])
+print(len(traj_mapmatched) - len(traj_mapmatched_nonangeom), "no mapmatched geometry points removed")
+# 11,573 points do not have a map-matched geometry
+
+
+print(len(traj_mapmatched_cloaked))
+traj_mapmatched_cloaked_nonangeom = traj_mapmatched_cloaked.dropna(subset=["final_match_geometry"])
+print(len(traj_mapmatched_cloaked_nonangeom)) 
+print(len(traj_mapmatched_cloaked)-len(traj_mapmatched_cloaked_nonangeom), "non-sensitive points not mapmatched?")
+# no difference, the differnece 
+# so work with other file? but that one misses columns
+
+#%% only keep important columns
+cols_to_keep = ["uid", "unix_timestamp", "tid", "final_match_geometry", "point_id_t_lookup"] 
+traj_mapmatched_cloaked_forconcat = traj_mapmatched_cloaked_nonangeom[cols_to_keep].copy()
+# rename geometry column to "geometry"
+traj_mapmatched_cloaked_forconcat = traj_mapmatched_cloaked_forconcat.rename(
+    columns={"final_match_geometry": "geometry"}
+)
+
+traj_mapmatched_cloaked_forconcat = gpd.GeoDataFrame(
+    traj_mapmatched_cloaked_forconcat,
+    geometry="geometry",
+    crs=traj_mapmatched_cloaked_nonangeom.crs  # preserve the CRS from the original, 4326
+)
+traj_mapmatched_cloaked_forconcat.head() 
+
+#%%
+cols_to_keep = ["geometry", "point_id_t_lookup", "uid", "tid", "unix", "time_sec_sinceOrigin",  "origin_unix_timestamp", "destination_unix_timestamp"] 
+d_syn_points_gdf_all_forconcat = d_syn_points_gdf_all[cols_to_keep].copy()
+# set crs
+d_syn_points_gdf_all_forconcat = d_syn_points_gdf_all_forconcat.to_crs(traj_mapmatched_cloaked_forconcat.crs)
+print(d_syn_points_gdf_all_forconcat.crs) # not the same as raw
+
+#%% ready to concat
+traj_mapmatched_cloaked_forconcat["t_type"] = "raw"
+d_syn_points_gdf_all_forconcat["t_type"] = "synthetic"
+
+traj_cloaked_syn = pd.concat([traj_mapmatched_cloaked_forconcat, d_syn_points_gdf_all_forconcat])
+traj_cloaked_syn = traj_cloaked_syn.sort_values(by="point_id_t_lookup").reset_index(drop=True)
+
+print("length of raw df", len(traj_mapmatched)) # 162,677
+print("length of map matched df", len(traj_mapmatched_nonangeom)) # 151,104
+print("length of cloaked df", len(traj_mapmatched_cloaked_forconcat)) # 50,722
+print("length of filled df", len(traj_cloaked_syn)) #65,766
+# 100k points lst to cloaking, but only 15k added synthetically - might have downsampled too much?
+
+traj_cloaked_syn.head()
+
+#%% make sure trajectorz points are in the correct order
+# point_id_t columns
+traj_cloaked_syn['point_id_t'] = traj_cloaked_syn['point_id_t_lookup'].str.split('_').str[0]
+traj_cloaked_syn['point_id_t'] = traj_cloaked_syn['point_id_t'].astype(float)  
+
+traj_cloaked_syn = traj_cloaked_syn.sort_values(
+    by=['tid', 'point_id_t'],
+    ascending=[True, True]  
+).reset_index(drop=True)
+
+traj_cloaked_syn.head()
+
+#%% ADD NEW POINT ID 
+# df is sorted bz tid and point_id_t so can do a simple groupby
+traj_cloaked_syn["point_id_t_final"] = (
+    traj_cloaked_syn
+    .groupby("tid")
+    .cumcount() + 1
+)
+traj_cloaked_syn.head()
+#%% make it unique by linking the point_id_t to the tid
+traj_cloaked_syn["point_id_final"] = traj_cloaked_syn["point_id_t_final"].astype("str") + "_" + traj_cloaked_syn["tid"]
+traj_cloaked_syn.head()
+
+
+
+#%% not every tid might have been cloaked and filled in
+t_type_counts = traj_cloaked_syn.groupby("tid")["t_type"].nunique().reset_index()
+t_type_counts.rename(columns={"t_type": "n_t_types"}, inplace=True)
+print(t_type_counts)
+
+# map a tid that is a mix of raw and synthetic,
+tid_syn_enriched = t_type_counts[t_type_counts["n_t_types"] > 1]
+tid_syn_enriched
+
+
+
+#%%
+tid_syn_enriched_l = tid_syn_enriched.tid.unique()
+random_tid = random.choice(tid_syn_enriched_l)
+
+random_tid_gdf = traj_cloaked_syn[traj_cloaked_syn["tid"]== random_tid]
+print(random_tid_gdf.crs)
+random_tid_gdf.head()
+#%%
+output_path = r"D:\paper2\Data\Output\Ranui_cloaked_2sig100150/synthetic/random_tid_gdf.gpkg"
+random_tid_gdf_2193 = random_tid_gdf.to_crs(2193)
+random_tid_gdf_2193.to_file(output_path, layer="random_tid", driver="GPKG")
+print(f"GeoPackage saved to {output_path}")
+
+#%% UPDATE TIMESTYAMPS
+traj_cloaked_syn.head()
+
+#%% (1) indicate cloaking areas and the first and last synthetic point in order to check timestamps
+
+import numpy as np
+
+def label_synthetic_groups(df):
+    # identify where t_type == "synthetic"
+    is_synth = df["t_type"].eq("synthetic")
+
+    # mark the start of each new synthetic block
+    starts = is_synth & ~is_synth.shift(fill_value=False)
+
+    # cumulative sum of starts gives group numbers
+    synth_group = starts.cumsum()
+
+    # assign labels only where synthetic
+    df["cloaking_area"] = np.where(
+        is_synth,
+        "cloaking area " + synth_group.astype(str),
+        np.nan
+    )
+
+    # --- new columns marking first/last points ---
+    df["cloaking_area_marker"] = np.nan
+
+    # first in each group
+    first_in_group = df[is_synth].groupby(synth_group).head(1).index
+    df.loc[first_in_group, "cloaking_area_marker"] = "first point"
+
+    # last in each group
+    last_in_group = df[is_synth].groupby(synth_group).tail(1).index
+    df.loc[last_in_group, "cloaking_area_marker"] = "last point"
+
+    return df
+
+traj_cloaked_syn = (
+    traj_cloaked_syn
+    .groupby("tid", group_keys=False)
+    .apply(label_synthetic_groups)
+)
+
+#%%
+print(traj_cloaked_syn.cloaking_area.unique()) # up to 8 cloaking areas --> timestamps likely need changing
+traj_cloaked_syn[traj_cloaked_syn["t_type"] == "synthetic"].head()
+
+#%% look at all last points and their unix plus their matching destination unix 
+# what is the difference?
+# cannot be exactly the same
+# how much of a time difference is acceptable?
+# both minimum and maximum
+# does the distance between those points play a role?
+import numpy as np
+
+traj_cloaked_syn["s_diff_last_synpt_to_first_raw"] = np.where(
+    traj_cloaked_syn["cloaking_area_marker"] == "last point",
+    traj_cloaked_syn["destination_unix_timestamp"] - traj_cloaked_syn["unix"],
+    np.nan
+)
+traj_cloaked_syn[traj_cloaked_syn["cloaking_area_marker"]=="last point"]
+
+#%% look at median differences in timestamps for synthetic and raw trajectorz points
+# compute time difference to next row
+traj_cloaked_syn['time_diff_next'] = np.where(
+    traj_cloaked_syn['t_type'] == 'raw',
+    traj_cloaked_syn.groupby('tid')['unix_timestamp'].shift(-1) - traj_cloaked_syn['unix_timestamp'],
+    traj_cloaked_syn.groupby('tid')['unix'].shift(-1) - traj_cloaked_syn['unix']
+)
+
+
+# drop NaN differences (last row)
+traj_diffs = traj_cloaked_syn.dropna(subset=['time_diff_next'])
+
+# compute median by t_type
+median_diffs = traj_diffs.groupby('t_type')['time_diff_next'].median()
+print(median_diffs) # 15 sec for raw, 5 for zynthetoc
+
+#%%
+traj_diffs.groupby('t_type')['time_diff_next'].agg(['median', "mean", 'min', 'max', 'std'])
+# mean does not work for raw points, way too high (makes sense,  outliers are more extreme)
+# mean for raw is 540 sec, mean for synthetic is a lot closer to median (5 vs 6)
+# std for raw is over 3000 seconds (just under an hour), while it is 5 for syntetic
+
+#%%
+traj_cloaked_syn = traj_cloaked_syn.to_crs(2193)
+traj_cloaked_syn['distance_to_next'] = traj_cloaked_syn.groupby('tid')['geometry'].shift(-1).distance(traj_cloaked_syn['geometry'])
+traj_cloaked_syn.head()
+#%%
+traj_cloaked_syn['nextStep'] = np.where(
+    (traj_cloaked_syn['s_diff_last_synpt_to_first_raw'] > 0) & # cant be negative
+    (traj_cloaked_syn['s_diff_last_synpt_to_first_raw'] > 3600) &
+    (traj_cloaked_syn['distance_to_next'] > 300),
+    'split tid',
+    'timestamps are ok (?)'
+)
+traj_cloaked_syn['nextStep'].value_counts()
+# according to this approach no timestamps need shifting --> can unite the unix columns
+
+#%% finall unix column
+traj_cloaked_syn["unix_timestamp_final"] = np.where(
+    traj_cloaked_syn["t_type"] == "raw",
+    traj_cloaked_syn["unix_timestamp"],   
+    traj_cloaked_syn["unix"]             
+)
+traj_cloaked_syn.head()
+#%%
+traj_cloaked_syn.unix_timestamp_final.isna().any() # false, so all good
+
+
+
+
+#%% traj_cloaked_syn has syn trajectories for cloaking areas that reawuired filling,
+# but the tid's of cloaking areas causing a larger break are not handled yet
+# split those as the final step before running mobility metrics on the data
+
+# shortest routes that result in splitting of tids
+# split_tid_Ranui_sen_shortestroute_timestamp
+
+split_tid_Ranui_sen_shortestroute_timestamp.head()
+# columns helpful to identify when a tid should be split
+# (uid)
+# tid
+# the shortest_path_id_od because of the origin and destintaion point_id_t
+# origin_point_id_t
+# destination_point_id_t
+# the point_id_ts between these point should be removed already, as all sensitive points have been cloaked
+# origin_point_id_t_lookup
+# destination_point_id_t_lookup
+
+
+#%% look at one of those scenarios
+# shortest route id
+# 102_114_  20200321_3d461f850b9b0b6e2af0124803217
+# shorotest route is missing the final bits of the tid, 
+# cannot get tid info from shortest route id
+# tid
+# 20200321_3d461f850b9b0b6e2af0124803217a74e9ad6b99
+# --> origin point id
+# 102_      20200321_3d461f850b9b0b6e2af0124803217a74e
+# --> destination
+# 114_      20200321_3d461f850b9b0b6e2af0124803217a74e
+
+# look at these point ids in the cloaked df
+# start by looking at the full tid
+sample_tid = traj_cloaked_syn[traj_cloaked_syn["tid"]== "20200321_3d461f850b9b0b6e2af0124803217a74e9ad6b99"]
+
+
+# specify the target point_id_t values
+targets = [102, 114]
+# get the indices of these target rows
+target_indices = sample_tid[sample_tid['point_id_t'].isin(targets)].index
+
+# get rows before and after each target
+rows_to_show = []
+for idx in target_indices:
+    rows_to_show.extend([idx-1, idx, idx+1])  # previous, current, next row
+
+# filter to only valid indices
+rows_to_show = [i for i in rows_to_show if i in sample_tid.index]
+
+
+
+# remove duplicates and sort the indices
+rows_to_show = sorted(set(rows_to_show))
+
+# display the rows
+sample_tid.loc[rows_to_show]
+
+
+#%% prep shorest route split df for merge with cloaked trajectories to indicate splitting of tids
+# only interested in one row represnting one shortest path
+# drop duplicate records of shortest path id - shortest_path_id_od
+split_tid_Ranui_sen_shortestroute_timestamp_unique = split_tid_Ranui_sen_shortestroute_timestamp.drop_duplicates(subset='shortest_path_id_od')
+
+origin_point_id_t = split_tid_Ranui_sen_shortestroute_timestamp_unique[['origin_point_id_t_lookup']].copy()
+origin_point_id_t['cloaked_Origin'] = True
+origin_point_id_t = origin_point_id_t.rename(columns={'origin_point_id_t_lookup': 'point_id_t_lookup'})
+
+destination_point_id_t = split_tid_Ranui_sen_shortestroute_timestamp_unique[['destination_point_id_t_lookup']].copy()
+destination_point_id_t['cloaked_Destination'] = True
+destination_point_id_t = destination_point_id_t.rename(columns={'destination_point_id_t_lookup': 'point_id_t_lookup'})
+
+print(origin_point_id_t.head())
+destination_point_id_t.head()
+
+
+#%% add this info to cloaked traj to split tids based on origin/destination
+traj_cloaked_syn_tidsplit = traj_cloaked_syn.merge(origin_point_id_t, on="point_id_t_lookup", how="left")
+traj_cloaked_syn_tidsplit = traj_cloaked_syn_tidsplit.merge(destination_point_id_t, on="point_id_t_lookup", how="left")
+
+print(len(traj_cloaked_syn)==len(traj_cloaked_syn_tidsplit)) #should be True
+
+traj_cloaked_syn_tidsplit.head()
+
+#%%
+traj_cloaked_syn_tidsplit['cloaked_Destination'].value_counts(dropna=False)
+# 309 True
+
+#%% now split tids based on cloaked_destination = True
+# if a point_id is a destination, then all following points of this tid should get a new tid
+def num_to_letters(n):
+    """Convert 0 -> 'a', 1 -> 'b', ..., 25 -> 'z', 26 -> 'aa', etc."""
+    letters = []
+    n_orig = n
+    while True:
+        n, rem = divmod(n, 26)
+        letters.append(chr(97 + rem))
+        if n == 0:
+            break
+        n -= 1  # adjust for 0-indexing
+    return ''.join(reversed(letters))
+
+# For each tid, compute the cumulative count of True cloaked_Destination values
+traj_cloaked_syn_tidsplit['tid_final'] = traj_cloaked_syn_tidsplit.groupby('tid').apply(
+    lambda g: g['tid'] + '_' + g['cloaked_Destination'].fillna(False).cumsum().apply(num_to_letters)
+).reset_index(level=0, drop=True)
+
+traj_cloaked_syn_tidsplit.head()
+#%%
+traj_cloaked_syn_tidsplit.tid_final.unique()
+
+
+
+#%%% look at a sample trajectorz to see whether adding of suffixes aka splitting the tid worked smoothly
+
+
+# look at these point ids in the cloaked df
+# start by looking at the full tid
+sample_tid = traj_cloaked_syn_tidsplit[traj_cloaked_syn_tidsplit["tid"]== "20200321_3d461f850b9b0b6e2af0124803217a74e9ad6b99"]
+
+
+# specify the target point_id_t values
+targets = [102, 114]
+# get the indices of these target rows
+target_indices = sample_tid[sample_tid['point_id_t'].isin(targets)].index
+
+# get rows before and after each target
+rows_to_show = []
+for idx in target_indices:
+    rows_to_show.extend([idx-1, idx, idx+1])  # previous, current, next row
+
+# filter to only valid indices
+rows_to_show = [i for i in rows_to_show if i in sample_tid.index]
+
+
+
+# remove duplicates and sort the indices
+rows_to_show = sorted(set(rows_to_show))
+
+# display the rows
+sample_tid.loc[rows_to_show]
+#%%
+pd.set_option('display.max_colwidth', None)
+sample_tid.loc[rows_to_show][["point_id_t", "cloaked_Destination", "tid_final"]]
+# as expected
+
+#%% this is the final synthetically enriched df
+# only keep columns of interest, then export
+traj_cloaked_syn_final = traj_cloaked_syn_tidsplit[["uid", 
+                                                    "tid_final",
+                                                    "point_id_t_final",
+                                                    "point_id_final",
+                                                    "unix_timestamp_final",
+                                                    "geometry",
+                                                    "t_type"]].copy()
+traj_cloaked_syn_final.head()
+
+#%% epxort to parquet
+import os
+
+# ensure folder exists
+output_folder = r"D:\paper2\Data\Output\Ranui_cloaked_2sig100150\synthetic"
+os.makedirs(output_folder, exist_ok=True)
+
+# export to Parquet
+output_path = os.path.join(output_folder, "traj_cloaked_syn_final.parquet")
+traj_cloaked_syn_final.to_parquet(output_path, index=False)
+
+# %%
+
+# %%
+
+# %%
 
 # %%
