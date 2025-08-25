@@ -82,12 +82,21 @@ for i, gdf in enumerate(fill_Ranui_sen_sroute_dfs_l):
 
 #%% generating synthetic points on each shortest path, 1 sec interval
 from shapely.geometry import Point
+import random
+import pandas as pd
 
 osmid_nospeed = []
 df_speed_l = []
 
+# time interval for synthetic data
 syn_sinterval = 1
 
+# fraction for downsampling
+frac_min=0.1
+frac_max=0.2
+
+# list for downsampled synthetic points
+d_syn_points_gdf_l = []
 
 for df in fill_Ranui_sen_sroute_dfs_l:
     # reset dfs
@@ -318,7 +327,7 @@ for df in fill_Ranui_sen_sroute_dfs_l:
     syn_points_gdf['uid'] = uid
     syn_points_gdf['origin_unix_timestamp'] = df_speed.origin_unix_timestamp.unique()[0]
     syn_points_gdf['destination_unix_timestamp'] = df_speed.destination_unix_timestamp.unique()[0]
-    syn_points_gdf['shortest_path_id_od'] = row # for completeness
+    syn_points_gdf['shortest_path_id_od'] = df_speed.shortest_path_id_od.unique()[0] # for completeness
 
     # check if all geometries are Points
     not_points = ~syn_points_gdf.geometry.apply(lambda g: isinstance(g, Point))
@@ -326,7 +335,12 @@ for df in fill_Ranui_sen_sroute_dfs_l:
         print("Some geometries are not Points:")
         print(syn_points_gdf[not_points])
 
-    syn_points_gdf_l.append(syn_points_gdf)
+    # downsample now
+    random_frac = random.uniform(frac_min, frac_max)
+    d_syn_points_gdf = syn_points_gdf.sample(frac=random_frac)
+ 
+
+    d_syn_points_gdf_l.append(d_syn_points_gdf)
 
     
 
@@ -336,8 +350,13 @@ missing_osmids_count = sum(len(inner) for inner in osmid_nospeed)
 print("number of missing osmids", missing_osmids_count)
 
 #%%
-syn_points_gdf = pd.conact(syn_points_gdf_l)
+d_syn_points_gdf_all = pd.concat(d_syn_points_gdf_l)
 
-
+# check if all geometries are Points
+not_points = ~d_syn_points_gdf_all.geometry.apply(lambda g: isinstance(g, Point))
+if not_points.any():
+    print("Some geometries are not Points:")
+    print(d_syn_points_gdf_all[not_points])
+# ALL POINTS ARE POINTS
 
 # %%
