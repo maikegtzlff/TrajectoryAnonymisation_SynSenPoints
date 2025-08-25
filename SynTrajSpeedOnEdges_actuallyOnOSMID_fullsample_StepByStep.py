@@ -84,6 +84,8 @@ for i, gdf in enumerate(fill_Ranui_sen_sroute_dfs_l):
 from shapely.geometry import Point
 import random
 import pandas as pd
+import numpy as np
+
 
 osmid_nospeed = []
 df_speed_l = []
@@ -320,8 +322,8 @@ for df in fill_Ranui_sen_sroute_dfs_l:
 
 
     # must add attributes of these trajectory points
-    syn_points_gdf['origin_point_id_t'] = df_speed.origin_point_id_t.unique()[0]
-    syn_points_gdf['destination_point_id_t'] = df_speed.destination_point_id_t.unique()[0]
+    syn_points_gdf['origin_point_id_t'] = int(df_speed.origin_point_id_t.unique()[0])
+    syn_points_gdf['destination_point_id_t'] = int(df_speed.destination_point_id_t.unique()[0])
     syn_points_gdf['tid'] = df_speed.tid.unique()[0]
     # tid info is in orgin_point_id_t
     syn_points_gdf['uid'] = uid
@@ -335,10 +337,23 @@ for df in fill_Ranui_sen_sroute_dfs_l:
         print("Some geometries are not Points:")
         print(syn_points_gdf[not_points])
 
+
     # downsample now
     random_frac = random.uniform(frac_min, frac_max)
-    d_syn_points_gdf = syn_points_gdf.sample(frac=random_frac)
- 
+    d_syn_points_gdf = syn_points_gdf.sample(frac=random_frac) 
+    # want at least one point after downsampling?
+    #n_points = max(1, int(len(syn_points_gdf) * random_frac))
+    #d_syn_points_gdf = syn_points_gdf.sample(n=n_points)#, random_state=42)  # optional random_state for reproducibility
+    if not d_syn_points_gdf.empty:
+        # order by unix and add new point_id
+        d_syn_points_gdf = d_syn_points_gdf.sort_values(by='unix').reset_index(drop=True)
+
+        origin_id = d_syn_points_gdf['origin_point_id_t'].unique()[0]
+        destination_id = d_syn_points_gdf['destination_point_id_t'].unique()[0]
+        n_rows = len(d_syn_points_gdf)
+        # generate linearly spaced values strictly between origin and destination
+        d_syn_points_gdf['syn_point_id'] = np.linspace(origin_id + 0.01, destination_id - 0.01, n_rows)
+
 
     d_syn_points_gdf_l.append(d_syn_points_gdf)
 
