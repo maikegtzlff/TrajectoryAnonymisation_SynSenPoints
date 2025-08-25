@@ -81,9 +81,13 @@ for i, gdf in enumerate(fill_Ranui_sen_sroute_dfs_l):
 # all LineString, good
 
 #%% generating synthetic points on each shortest path, 1 sec interval
+from shapely.geometry import Point
 
 osmid_nospeed = []
 df_speed_l = []
+
+syn_sinterval = 1
+
 
 for df in fill_Ranui_sen_sroute_dfs_l:
     # reset dfs
@@ -229,9 +233,101 @@ for df in fill_Ranui_sen_sroute_dfs_l:
  
 
 
-    df_speed_l.append(df_speed)
-    # are there duplicate osmids
-    # df_speed_l[0]['osmid'].duplicated().any() returns True
+    # df_speed_l.append(df_speed)
+    # are there duplicate osmids? and could this be a problem
+    # (df_speed_l[0][['uid_shortestPath','osmid', 'speed_mps']].duplicated()).any()
+    # returns True
+    # but 
+    # (df_speed_l[0].duplicated()).any()
+    # returns False. - could be becayse if rge t
+    # so the whole row is different, but osmid and speed_mps combination is the same for some
+    # Column causing discrepancy: u_start_node
+    # Column causing discrepancy: v_end_node
+    # Column causing discrepancy: length
+    # Column causing discrepancy: geometry
+    # Column causing discrepancy: odid_id
+
+
+
+    # move on for now
+
+
+
+    # add synthetic points based on shortest path geometry and speed info
+    if ~df_speed.geometry.apply(lambda g: isinstance(g, LineString)).any():
+        print("MUST check geometry, not every edge is a  LineString")
+
+
+
+    # (c) add synthetic points based on shortest path   
+    all_points = []
+    all_times_unix = []
+    all_times = []
+    all_osmids = []
+    all_speeds = []
+
+    unix_current_time = df['origin_unix_timestamp'].unique()[0] # calculate timestamp based on origin timestamp
+    current_time = 0 # origin timestamp might change, for example if a previous part of the trajectory has been cloaked 
+    leftover_distance = 0  # distance carried over from previous segment - for smooth transition between edges (segments)
+
+    for idx, row in df_speed.iterrows():
+        line = row.geometry # looking at one lineString aka road segment
+        speed_mps_r = row.speed_mps / 3.6
+        segment_length = line.length # returns the total distance along the geometry --> crs must be in meters
+        spacing = speed_mps_r * syn_sinterval  # distance between points
+
+        # start at leftover_distance + spacing, skip first point if first segment
+    
+
+        #distances = list(range(int(spacing - int(leftover_distance)), int(segment_length), int(spacing)))
+        # problematic because it truns very small spacing to 0. 0.7 --> 0
+        #distances = list(np.arange(spacing - leftover_distance, segment_length, spacing))
+        #num_points = int(np.floor((segment_length - max(0, spacing - leftover_distance)) / spacing))
+        num_points = max(0, int(np.floor((segment_length - max(0, spacing - leftover_distance)) / spacing))) # num_points cant be negative
+        distances = list(np.linspace(max(0, spacing - leftover_distance),
+                             max(0, spacing - leftover_distance) + num_points*spacing,
+                             num_points, endpoint=False))
+
+
+        for d in distances:
+            all_points.append(line.interpolate(d)) # LINE MUST BE A LINE STRING TO RETURN POINTS WHEN INTERPOLATING
+            all_times_unix.append(unix_current_time)
+            unix_current_time += syn_sinterval
+            all_times.append(current_time)
+            current_time += syn_sinterval
+            all_osmids.append(row.osmid)
+            all_speeds.append(row.speed_mps)
+        
+        # compute leftover for next segment
+        leftover_distance = segment_length - (distances[-1] if distances else 0)
+
+    syn_points_gdf = gpd.GeoDataFrame({
+        "geometry": all_points,
+        "unix": all_times_unix,
+        "time_sec_sinceOrigin": all_times,
+        "osmid": all_osmids,
+        "speed_kmh": all_speeds
+    }, crs=df_speed.crs)
+
+
+    # must add attributes of these trajectory points
+    syn_points_gdf['origin_point_id_t'] = df_speed.origin_point_id_t.unique()[0]
+    syn_points_gdf['destination_point_id_t'] = df_speed.destination_point_id_t.unique()[0]
+    syn_points_gdf['tid'] = df_speed.tid.unique()[0]
+    # tid info is in orgin_point_id_t
+    syn_points_gdf['uid'] = uid
+    syn_points_gdf['origin_unix_timestamp'] = df_speed.origin_unix_timestamp.unique()[0]
+    syn_points_gdf['destination_unix_timestamp'] = df_speed.destination_unix_timestamp.unique()[0]
+    syn_points_gdf['shortest_path_id_od'] = row # for completeness
+
+    # check if all geometries are Points
+    not_points = ~syn_points_gdf.geometry.apply(lambda g: isinstance(g, Point))
+    if not_points.any():
+        print("Some geometries are not Points:")
+        print(syn_points_gdf[not_points])
+
+    syn_points_gdf_l.append(syn_points_gdf)
+
     
 
 
@@ -240,12 +336,7 @@ missing_osmids_count = sum(len(inner) for inner in osmid_nospeed)
 print("number of missing osmids", missing_osmids_count)
 
 #%%
- speed_df[
-    speed_df['uid_speed'].notna() & 
-    (speed_df['uid_shortestPath'] != speed_df['uid_speed'])
-] # all good, the only mismatch is when uid is nan which is to be expected
-
-
+syn_points_gdf = pd.conact(syn_points_gdf_l)
 
 
 
