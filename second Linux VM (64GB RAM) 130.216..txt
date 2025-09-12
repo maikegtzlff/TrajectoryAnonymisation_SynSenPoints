@@ -1,0 +1,344 @@
+second Linux VM (64GB RAM): 130.216.217.103
+
+list of VMs
+linux 1: 130.216.216.9
+linux 2: 130.216.217.103
+linux 3: 130.216.216.75
+linux 4: 130.216.216.21
+linux 5: 130.216.217.19
+linux 6: 130.216.217.27
+linux 7: 130.216.216.174
+
+
+
+
+
+COMMAND PROMPT LINE TO LOG IN
+#1
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.216.9
+#2
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.217.103
+
+#3
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.216.75
+
+#4
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.216.21
+
+#5
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.217.19
+
+#6
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.217.27
+
+#7
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.216.174
+
+
+
+
+
+
+CHECK DOCKER IS INSTALLED
+docker --version
+
+DOWNLOAD OSM DATA
+wget http://download.geofabrik.de/australia-oceania/new-zealand-latest.osm.pbf
+
+PREPARE OSRM DATA WITH DOCKER
+THIS IS WHERE WE SET THE TRAVEL MODE (car.lua for cars, /opt/foot.lua, /opt/bicycle.lua)
+
+# Step 1: extract the raw graph
+# Step 2: partition for MLD
+# Step 3: customize the partitions
+
+sudo docker run -t -v /home/ubuntu:/data osrm/osrm-backend osrm-extract -p /opt/car.lua /data/new-zealand-latest.osm.pbf && \
+sudo docker run -t -v /home/ubuntu:/data osrm/osrm-backend osrm-partition /data/new-zealand-latest.osrm && \
+sudo docker run -t -v /home/ubuntu:/data osrm/osrm-backend osrm-customize /data/new-zealand-latest.osrm
+
+
+
+
+START THE OSRM SERVER
+# 1
+sudo docker run -d -p 5001:5000 -v /home/ubuntu:/data osrm/osrm-backend osrm-routed --algorithm mld /data/new-zealand-latest.osrm --max-matching-size 20000
+CONTROL THAT THE SERVER IS RUNNING
+curl "http://127.0.0.1:5001/route/v1/car/174.729,-36.847;174.730,-36.848?overview=false"
+
+#2
+sudo docker run -d -p 5002:5000 -v /home/ubuntu:/data osrm/osrm-backend osrm-routed --algorithm mld /data/new-zealand-latest.osrm --max-matching-size 20000
+curl "http://127.0.0.1:5002/route/v1/car/174.729,-36.847;174.730,-36.848?overview=false"
+
+#3
+sudo docker run -d -p 5003:5000 -v /home/ubuntu:/data osrm/osrm-backend osrm-routed --algorithm mld /data/new-zealand-latest.osrm --max-matching-size 20000
+
+#4
+sudo docker run -d -p 5004:5000 -v /home/ubuntu:/data osrm/osrm-backend osrm-routed --algorithm mld /data/new-zealand-latest.osrm --max-matching-size 20000
+
+#5
+sudo docker run -d -p 5005:5000 -v /home/ubuntu:/data osrm/osrm-backend osrm-routed --algorithm mld /data/new-zealand-latest.osrm --max-matching-size 20000
+
+#6
+sudo docker run -d -p 5006:5000 -v /home/ubuntu:/data osrm/osrm-backend osrm-routed --algorithm mld /data/new-zealand-latest.osrm --max-matching-size 20000
+
+#7
+sudo docker run -d -p 5007:5000 -v /home/ubuntu:/data osrm/osrm-backend osrm-routed --algorithm mld /data/new-zealand-latest.osrm --max-matching-size 20000
+
+
+
+CREATE A VIRTUAL ENVIROMENT ON VM
+# Update, install Python & venv, create virtual environment
+sudo apt update && sudo apt install -y python3.10-venv python3-pip
+python3 -m venv ~/mapmatch_env && source ~/mapmatch_env/bin/activate
+
+# Install all required Python packages in one command
+pip install pandas geopandas shapely pyproj requests pyarrow
+
+# Create output folder
+mkdir -p ~/user_output
+
+
+
+IN LOCAL COMMAND PROMPT, IE NOT UBUNTU CONNECTION
+### upload scripts to VM ###
+scp "D:\paper2\scripts\mapmatching_main_1.py" ubuntu@130.216.216.9:/home/ubuntu/;
+scp "D:\paper2\scripts\mapmatching_main_2.py" ubuntu@130.216.217.103:/home/ubuntu/;
+scp "D:\paper2\scripts\mapmatching_main_3.py" ubuntu@130.216.216.75:/home/ubuntu/;
+scp "D:\paper2\scripts\mapmatching_main_4.py" ubuntu@130.216.216.21:/home/ubuntu/;
+scp "D:\paper2\scripts\mapmatching_main_5.py" ubuntu@130.216.217.19:/home/ubuntu/;
+scp "D:\paper2\scripts\mapmatching_main_6.py" ubuntu@130.216.217.27:/home/ubuntu/;
+scp "D:\paper2\scripts\mapmatching_main_7.py" ubuntu@130.216.216.174:/home/ubuntu/
+
+
+scp "//tsclient/R/Paper2_LinkingTrajectories/scripts/Segmentation_Kim_Sophie/All_steps/Maike/mapmatch_utils_9Sep_1.py" ubuntu@130.216.216.9:/home/ubuntu/ &&
+scp "//tsclient/R/Paper2_LinkingTrajectories/scripts/Segmentation_Kim_Sophie/All_steps/Maike/mapmatch_utils_9Sep_2.py" ubuntu@130.216.217.103:/home/ubuntu/ &&
+scp "//tsclient/R/Paper2_LinkingTrajectories/scripts/Segmentation_Kim_Sophie/All_steps/Maike/mapmatch_utils_9Sep_3.py" ubuntu@130.216.216.75:/home/ubuntu/ &&
+scp "//tsclient/R/Paper2_LinkingTrajectories/scripts/Segmentation_Kim_Sophie/All_steps/Maike/mapmatch_utils_9Sep_4.py" ubuntu@130.216.216.21:/home/ubuntu/ &&
+scp "//tsclient/R/Paper2_LinkingTrajectories/scripts/Segmentation_Kim_Sophie/All_steps/Maike/mapmatch_utils_9Sep_5.py" ubuntu@130.216.217.19:/home/ubuntu/ &&
+scp "//tsclient/R/Paper2_LinkingTrajectories/scripts/Segmentation_Kim_Sophie/All_steps/Maike/mapmatch_utils_9Sep_6.py" ubuntu@130.216.217.27:/home/ubuntu/ &&
+scp "//tsclient/R/Paper2_LinkingTrajectories/scripts/Segmentation_Kim_Sophie/All_steps/Maike/mapmatch_utils_9Sep_7.py" ubuntu@130.216.216.174:/home/ubuntu/
+
+
+#### upload all data from LOCAL machine - i.e., must run from LOCAL POWER SHELL ####
+scp -i "C:\Users\Maike\.ssh\id_ed25519" "D:\paper2\Data\Output\cloaking_2sig_100150\missing_files_split\folder_1.zip" ubuntu@130.216.216.9:/home/ubuntu/; 
+scp -i "C:\Users\Maike\.ssh\id_ed25519" "D:\paper2\Data\Output\cloaking_2sig_100150\missing_files_split\folder_2.zip" ubuntu@130.216.217.103:/home/ubuntu/; 
+scp -i "C:\Users\Maike\.ssh\id_ed25519" "D:\paper2\Data\Output\cloaking_2sig_100150\missing_files_split\folder_3.zip" ubuntu@130.216.216.75:/home/ubuntu/; 
+scp -i "C:\Users\Maike\.ssh\id_ed25519" "D:\paper2\Data\Output\cloaking_2sig_100150\missing_files_split\folder_4.zip" ubuntu@130.216.216.21:/home/ubuntu/; 
+scp -i "C:\Users\Maike\.ssh\id_ed25519" "D:\paper2\Data\Output\cloaking_2sig_100150\missing_files_split\folder_5.zip" ubuntu@130.216.217.19:/home/ubuntu/; 
+scp -i "C:\Users\Maike\.ssh\id_ed25519" "D:\paper2\Data\Output\cloaking_2sig_100150\missing_files_split\folder_6.zip" ubuntu@130.216.217.27:/home/ubuntu/; 
+scp -i "C:\Users\Maike\.ssh\id_ed25519" "D:\paper2\Data\Output\cloaking_2sig_100150\missing_files_split\folder_7.zip" ubuntu@130.216.216.174:/home/ubuntu/
+
+
+
+# and unzip
+sudo apt update && sudo apt install unzip -y
+
+
+
+cd /home/ubuntu && unzip folder_1.zip -d user_input/
+cd /home/ubuntu && unzip folder_2.zip -d user_input/
+cd /home/ubuntu && unzip folder_3.zip -d user_input/
+cd /home/ubuntu && unzip folder_4.zip -d user_input/
+cd /home/ubuntu && unzip folder_5.zip -d user_input/
+cd /home/ubuntu && unzip folder_6.zip -d user_input/
+cd /home/ubuntu && unzip folder_7.zip -d user_input/
+
+
+
+
+UBUNTU: RUN SCRIPT INSIDE VIRUTAL ENVIROMENT
+python3 mapmatching_main_1.py
+python3 mapmatching_main_2.py
+python3 mapmatching_main_3.py
+python3 mapmatching_main_4.py
+python3 mapmatching_main_5.py
+python3 mapmatching_main_6.py
+python3 mapmatching_main_7.py
+
+
+
+
+# PROGRESS CHECK IN - re-started split over 7 VMs at 5:30pm on 10th Sep
+#1 - 170 at 7pm, 	2269 at 11am on 11 Sep, 	2573 at 1pm, 	
+# 3099 at 5pm, 3187 finished at 5:45pm
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.216.9 "cd /home/ubuntu/user_output; find . -maxdepth 1 -type f -name 'mapmatched_all_*.csv' | wc -l"
+
+#2 - 167 at 7pm						2655 at 1pm	2896 at 5pm	 still 2896 at 6:20pm same at 9:15am next day --> interrupting
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.217.103 "cd /home/ubuntu/user_output; find . -maxdepth 1 -type f -name 'mapmatched_all_*.csv' | wc -l"
+
+#3 - 203 at 7pm, 	2325 at 11am on 11 Sep, 	2624 at 1pm, 
+# finished processing around 4:30pm, 3107 files, meaning the remaining ~1k were not successfully matched
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.216.75 "cd /home/ubuntu/user_output; find . -maxdepth 1 -type f -name 'mapmatched_all_*.csv' | wc -l"
+ 
+#4 - 			2258 at 11 am on 11 Sep		2536 at 1pm	2718 at 5pm 	still 2718 at 6:20pm same next day at 9:15 am so interrupting
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.216.21 "cd /home/ubuntu/user_output; find . -maxdepth 1 -type f -name 'mapmatched_all_*.csv' | wc -l"
+
+#5							2660 at 1pm	3189 at 5pm	
+# 3221 when done at 5:30pm
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.217.19 "cd /home/ubuntu/user_output; find . -maxdepth 1 -type f -name 'mapmatched_all_*.csv' | wc -l"
+
+#6							2532 at 1pm	3033 at 5pm
+# 3170 when finished at 5:55pm
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.217.27 "cd /home/ubuntu/user_output; find . -maxdepth 1 -type f -name 'mapmatched_all_*.csv' | wc -l"
+
+#7							2499 at 1pm	3000 at 5pm
+3149 when finisged at 5:55pm
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.216.174 "cd /home/ubuntu/user_output; find . -maxdepth 1 -type f -name 'mapmatched_all_*.csv' | wc -l"
+
+## more progress check in
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.217.103 "ls -l --time-style=long-iso /home/ubuntu/user_output | tail"
+# The most recent file was written 2025-09-11 13:40.
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.216.21 "ls -l --time-style=long-iso /home/ubuntu/user_output | tail"
+# the newest file in /home/ubuntu/user_output is time-stamped 2025-09-11 12:10.
+
+# stop the scripts from running
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.217.103 "kill 14334"
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.216.21 "kill 12591"
+
+
+
+
+# DONWLOAD DATA
+#1
+scp -i "C:\Users\Maike\.ssh\id_ed25519" -r ubuntu@130.216.216.9:/home/ubuntu/user_output "D:\paper2\Data\Output\cloaking_2sig_100150\map_matched_missing_files\mapmatched_folder1"
+
+#2
+scp -i "C:\Users\Maike\.ssh\id_ed25519" -r ubuntu@130.216.217.103:/home/ubuntu/user_output "D:\paper2\Data\Output\cloaking_2sig_100150\map_matched_missing_files\mapmatched_folder2a"
+
+
+#3
+scp -i "C:\Users\Maike\.ssh\id_ed25519" -r ubuntu@130.216.216.75:/home/ubuntu/user_output "D:\paper2\Data\Output\cloaking_2sig_100150\map_matched_missing_files\mapmatched_folder3"
+
+#4
+scp -i "C:\Users\Maike\.ssh\id_ed25519" -r ubuntu@130.216.216.21:/home/ubuntu/user_output "D:\paper2\Data\Output\cloaking_2sig_100150\map_matched_missing_files\mapmatched_folder4a"
+
+#5
+scp -i "C:\Users\Maike\.ssh\id_ed25519" -r ubuntu@130.216.217.19:/home/ubuntu/user_output "D:\paper2\Data\Output\cloaking_2sig_100150\map_matched_missing_files\mapmatched_folder5"
+
+#6
+scp -i "C:\Users\Maike\.ssh\id_ed25519" -r ubuntu@130.216.217.27:/home/ubuntu/user_output "D:\paper2\Data\Output\cloaking_2sig_100150\map_matched_missing_files\mapmatched_folder6"
+
+#7
+scp -i "C:\Users\Maike\.ssh\id_ed25519" -r ubuntu@130.216.216.174:/home/ubuntu/user_output "D:\paper2\Data\Output\cloaking_2sig_100150\map_matched_missing_files\mapmatched_folder7"
+
+
+
+
+
+# RE-RUN FOR MISSING TIDS
+
+#1 only one successfully matched
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.216.9 "rm -rf ~/user_input/* ~/user_output/*"; scp -i "C:\Users\Maike\.ssh\id_ed25519" "D:\paper2\Data\Output\cloaking_2sig_100150\missing_files_split\folder_1a.zip" ubuntu@130.216.216.9:/home/ubuntu/
+
+cd /home/ubuntu && unzip folder_1a.zip -d user_input/
+
+scp "D:\paper2\scripts\mapmatching_main_1a.py" ubuntu@130.216.216.9:/home/ubuntu/;
+python3 mapmatching_main_1a.py
+
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.216.9 "cd /home/ubuntu/user_output; find . -maxdepth 1 -type f -name 'mapmatched_all_*.csv' | wc -l"
+
+# download
+scp -i "C:\Users\Maike\.ssh\id_ed25519" -r ubuntu@130.216.216.9:/home/ubuntu/user_output "D:\paper2\Data\Output\cloaking_2sig_100150\map_matched_missing_files\mapmatched_folder1a"
+
+
+
+
+
+
+#2
+# Run remote cleanup, then upload the file
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.217.103 "rm -rf ~/user_input/* ~/user_output/*"; scp -i "C:\Users\Maike\.ssh\id_ed25519" "D:\paper2\Data\Output\cloaking_2sig_100150\missing_files_split\folder_2a.zip" ubuntu@130.216.217.103:/home/ubuntu/
+
+# then unzip on VM
+cd /home/ubuntu && unzip folder_2a.zip -d user_input/
+
+# upload updated script
+scp "D:\paper2\scripts\mapmatching_main_2.py" ubuntu@130.216.217.103:/home/ubuntu/;
+
+# and run script again
+python3 mapmatching_main_2.py
+
+
+# check on progress: 2 immediately at 11:20 so it is working, 62 at 11:57am, 234 ar 12:30
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.217.103 "cd /home/ubuntu/user_output; find . -maxdepth 1 -type f -name 'mapmatched_all_*.csv' | wc -l"
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.217.103 "ls -l --time-style=long-iso /home/ubuntu/user_output | tail"
+# last at 13:26 --> still running
+
+
+
+#3 - 101 tid matched
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.216.75 "rm -rf ~/user_input/* ~/user_output/*"; scp -i "C:\Users\Maike\.ssh\id_ed25519" "D:\paper2\Data\Output\cloaking_2sig_100150\missing_files_split\folder_3a.zip" ubuntu@130.216.216.75:/home/ubuntu/
+
+cd /home/ubuntu && unzip folder_3a.zip -d user_input/
+
+scp "D:\paper2\scripts\mapmatching_main_3a.py" ubuntu@130.216.216.75:/home/ubuntu/;
+python3 mapmatching_main_3a.py
+
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.216.75 "cd /home/ubuntu/user_output; find . -maxdepth 1 -type f -name 'mapmatched_all_*.csv' | wc -l"
+
+# download
+scp -i "C:\Users\Maike\.ssh\id_ed25519" -r ubuntu@130.216.216.75:/home/ubuntu/user_output "D:\paper2\Data\Output\cloaking_2sig_100150\map_matched_missing_files\mapmatched_folder3a"
+
+
+
+#4
+# Run remote cleanup, then upload the file
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.216.21 "rm -rf ~/user_input/* ~/user_output/*"; scp -i "C:\Users\Maike\.ssh\id_ed25519" "D:\paper2\Data\Output\cloaking_2sig_100150\missing_files_split\folder_4a.zip" ubuntu@130.216.216.21:/home/ubuntu/
+
+# then unzip on VM
+cd /home/ubuntu && unzip folder_4a.zip -d user_input/
+
+# upload updated script
+scp "D:\paper2\scripts\mapmatching_main_4a.py" ubuntu@130.216.216.21:/home/ubuntu/;
+
+# and run script again
+python3 mapmatching_main_4a.py
+
+
+# check on progress: immediately 4 at 12:10 when started, 142 at 13:30
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.216.21 "cd /home/ubuntu/user_output; find . -maxdepth 1 -type f -name 'mapmatched_all_*.csv' | wc -l"
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.216.21 "ls -l --time-style=long-iso /home/ubuntu/user_output | tail"
+# last at 12:53
+
+
+
+#5 - 1
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.217.19 "rm -rf ~/user_input/* ~/user_output/*"; scp -i "C:\Users\Maike\.ssh\id_ed25519" "D:\paper2\Data\Output\cloaking_2sig_100150\missing_files_split\folder_5a.zip" ubuntu@130.216.217.19:/home/ubuntu/
+
+cd /home/ubuntu && unzip folder_5a.zip -d user_input/
+
+scp "D:\paper2\scripts\mapmatching_main_5a.py" ubuntu@130.216.217.19:/home/ubuntu/;
+python3 mapmatching_main_5a.py
+
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.217.19 "cd /home/ubuntu/user_output; find . -maxdepth 1 -type f -name 'mapmatched_all_*.csv' | wc -l"
+
+# download
+scp -i "C:\Users\Maike\.ssh\id_ed25519" -r ubuntu@130.216.217.19:/home/ubuntu/user_output "D:\paper2\Data\Output\cloaking_2sig_100150\map_matched_missing_files\mapmatched_folder5a"
+
+
+#6 15 new ones
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.217.27 "rm -rf ~/user_input/* ~/user_output/*"; scp -i "C:\Users\Maike\.ssh\id_ed25519" "D:\paper2\Data\Output\cloaking_2sig_100150\missing_files_split\folder_6a.zip" ubuntu@130.216.217.27:/home/ubuntu/
+
+cd /home/ubuntu && unzip folder_6a.zip -d user_input/
+
+scp "D:\paper2\scripts\mapmatching_main_6a.py" ubuntu@130.216.217.27:/home/ubuntu/;
+python3 mapmatching_main_6a.py
+
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.217.27 "cd /home/ubuntu/user_output; find . -maxdepth 1 -type f -name 'mapmatched_all_*.csv' | wc -l"
+
+# download
+scp -i "C:\Users\Maike\.ssh\id_ed25519" -r ubuntu@130.216.217.27:/home/ubuntu/user_output "D:\paper2\Data\Output\cloaking_2sig_100150\map_matched_missing_files\mapmatched_folder6a"
+
+
+#7 98 new ones
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.216.174 "rm -rf ~/user_input/* ~/user_output/*"; scp -i "C:\Users\Maike\.ssh\id_ed25519" "D:\paper2\Data\Output\cloaking_2sig_100150\missing_files_split\folder_7a.zip" ubuntu@130.216.216.174:/home/ubuntu/
+
+cd /home/ubuntu && unzip folder_7a.zip -d user_input/
+
+scp "D:\paper2\scripts\mapmatching_main_7a.py" ubuntu@130.216.216.174:/home/ubuntu/;
+python3 mapmatching_main_7a.py
+
+ssh -i "C:\Users\Maike\.ssh\id_ed25519" ubuntu@130.216.216.174 "cd /home/ubuntu/user_output; find . -maxdepth 1 -type f -name 'mapmatched_all_*.csv' | wc -l"
+
+# download
+scp -i "C:\Users\Maike\.ssh\id_ed25519" -r ubuntu@130.216.216.174:/home/ubuntu/user_output "D:\paper2\Data\Output\cloaking_2sig_100150\map_matched_missing_files\mapmatched_folder7a"
