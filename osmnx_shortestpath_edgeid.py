@@ -41,7 +41,7 @@ os.makedirs(output_folder, exist_ok=True)
 
 success_log_file = os.path.join(output_folder, "processed_odids.txt")
 failure_log_file = os.path.join(output_folder, "failed_trips.csv")
-batch_size = 5
+batch_size = 100
 max_workers = 30  
 
 # Load already processed ODIDs
@@ -145,3 +145,4 @@ if batch_edges:
         for trip_edges in batch_edges:
             if not trip_edges.empty:
                 f.write(f"{trip_edges['odid'].iloc[0]}\n")
+
