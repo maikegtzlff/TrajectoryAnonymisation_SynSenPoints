@@ -132,100 +132,142 @@ print(n_sp_u['count'].min())
 print(n_sp_u['count'].median())
 print(n_sp_u['count'].max())
 
+#%% split gdf in two to run on two VMs
+import geopandas as gpd
+
+
+# 1️⃣ Compute approximate memory per user
+user_mem = gdf.groupby('uid').apply(lambda x: x.memory_usage(index=True, deep=True).sum())
+
+# 2️⃣ Sort users by memory (largest first) for greedy split
+user_mem_sorted = user_mem.sort_values(ascending=False)
+
+gdf1_users = []
+gdf2_users = []
+mem1 = 0
+mem2 = 0
+
+# 3️⃣ Greedy assignment: add user to the GeoDataFrame with smaller total memory
+for uid, mem in user_mem_sorted.items():
+    if mem1 <= mem2:
+        gdf1_users.append(uid)
+        mem1 += mem
+    else:
+        gdf2_users.append(uid)
+        mem2 += mem
+
+# 4️⃣ Filter original GeoDataFrame by these user sets
+gdf1 = gdf[gdf['uid'].isin(gdf1_users)].copy()
+gdf2 = gdf[gdf['uid'].isin(gdf2_users)].copy()
+
+# 5️⃣ Ensure geometry column is set correctly
+gdf1 = gpd.GeoDataFrame(gdf1, geometry='geometry', crs=gdf.crs)
+gdf2 = gpd.GeoDataFrame(gdf2, geometry='geometry', crs=gdf.crs)
+
+print(f"GDF1: {len(gdf1)} rows, approx {mem1/1e9:.2f} GB")
+print(f"GDF2: {len(gdf2)} rows, approx {mem2/1e9:.2f} GB")
+
+#%%
+gdf1.to_parquet(r"d:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched\OriginDestination_CloakingAreas\od_restructured_redColumns_split1.parquet", index=False)
+gdf2.to_parquet(r"d:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched\OriginDestination_CloakingAreas\od_restructured_redColumns_split2.parquet", index=False)
+
+
 #%%
 ######### Find shortest path (driving) by OSMNX.routing.shortest_path ############
 
 #%%
-from tqdm import tqdm
+#%% USER-PROCESSING WITH FLUSH-PER-USER
 import pickle
 from shapely.geometry import LineString
-import osmnx as ox
+from tqdm import tqdm
 import geopandas as gpd
+import osmnx as ox
 
 # -------------------------
 # CONFIG
 # -------------------------
 success_file = r"D:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched\OriginDestination_CloakingAreas\shortestPath_u\success_sample_u.pkl"
 failure_file = r"D:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched\OriginDestination_CloakingAreas\shortestPath_u\failure_sample_u.pkl"
-
-chunk_size = 100
-cpus = 30
+cpus = 30  # threads OSRM/OSMNX can use internally
 
 # Clear existing files
 open(success_file, "wb").close()
 open(failure_file, "wb").close()
 
+# Buffers
 success_buffer = []
 failure_buffer = []
 
-# Sort by user
-gdf = gdf.sort_values("uid")
-total_users = gdf['uid'].nunique()
+# Sort by user for predictable processing
+gdf1 = gdf1.sort_values("uid")
+total_users = gdf1['uid'].nunique()
 completed_users = 0
 
 # -------------------------
 # Process users sequentially
 # -------------------------
-for uid, user_grp in gdf.groupby("uid", sort=False):
+for uid, user_grp in gdf1.groupby("uid", sort=False):
     print(f"\nProcessing user {uid} ({len(user_grp)} trips)")
 
-    # tqdm for trips within the user
+    # Trip-level progress bar
     for idx, row in tqdm(user_grp.iterrows(), total=len(user_grp), desc=f"User {uid} trips"):
         trip_geom = row.geometry
-        odid = row.get("odid", idx)
+        odid = row.get("tid_subid", idx)
 
         try:
+            # --- Extract origin/destination safely ---
             orig_point = trip_geom.geoms[0]
             dest_point = trip_geom.geoms[-1]
 
+            # --- Find nearest nodes ---
             orig_node = ox.distance.nearest_nodes(G, X=orig_point.x, Y=orig_point.y)
             dest_node = ox.distance.nearest_nodes(G, X=dest_point.x, Y=dest_point.y)
 
-            # Error checks
+            # --- Error checks ---
             if orig_node == dest_node:
                 raise ValueError(f"{odid}, origin and destination snapped to same node")
 
+            # --- Shortest path ---
             path_nodes = ox.shortest_path(G, orig_node, dest_node, weight="length", cpus=cpus)
 
             if not path_nodes or len(path_nodes) < 2:
                 raise ValueError(f"{odid}, path too short or invalid")
 
+            # --- Convert to LineString ---
             path_coords = [(G.nodes[n]["x"], G.nodes[n]["y"]) for n in path_nodes]
             route_geom = LineString(path_coords)
 
-            success_buffer.append({"odid": odid, "geometry": route_geom})
+            # --- Append to success buffer ---
+            success_buffer.append({"id": odid, "geometry": route_geom})
 
         except Exception as e:
-            failure_buffer.append({"odid": odid, "error": str(e)})
+            # --- Append to failure buffer (no full geometry, just OD info if desired) ---
+            failure_buffer.append({
+                "id": odid,
+                "error": str(e),
+                "orig_xy": (trip_geom.geoms[0].x, trip_geom.geoms[0].y),
+                "dest_xy": (trip_geom.geoms[-1].x, trip_geom.geoms[-1].y)
+            })
 
-        # Write buffers if chunk_size reached
-        if len(success_buffer) >= chunk_size:
-            with open(success_file, "ab") as f:
-                for r in success_buffer:
-                    pickle.dump(r, f)
-            success_buffer = []
+    # -------------------------
+    # Flush buffers to pickle after each user
+    # -------------------------
+    if success_buffer:
+        with open(success_file, "ab") as f:
+            for record in success_buffer:
+                pickle.dump(record, f)
+        success_buffer = []
 
-        if len(failure_buffer) >= chunk_size:
-            with open(failure_file, "ab") as f:
-                for r in failure_buffer:
-                    pickle.dump(r, f)
-            failure_buffer = []
+    if failure_buffer:
+        with open(failure_file, "ab") as f:
+            for record in failure_buffer:
+                pickle.dump(record, f)
+        failure_buffer = []
 
     completed_users += 1
     print(f"Completed user {uid}. Total users processed: {completed_users}/{total_users}")
 
-# Flush remaining buffers
-if success_buffer:
-    with open(success_file, "ab") as f:
-        for r in success_buffer:
-            pickle.dump(r, f)
-
-if failure_buffer:
-    with open(failure_file, "ab") as f:
-        for r in failure_buffer:
-            pickle.dump(r, f)
-
-print("\nAll users processed. Records saved incrementally.")
+print("\nAll users processed. Records saved incrementally to pickle files.")
 
 
 
@@ -278,8 +320,8 @@ def load_pickle_as_df(file_path, crs="EPSG:4326"):
     return df
 
 
-success_records_3 = load_pickle_as_gdf(r"d:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched\OriginDestination_CloakingAreas\shortestPath\success_sample_u3.pkl")
-failure_records_3 = load_pickle_as_df(r"d:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched\OriginDestination_CloakingAreas\shortestPath\failure_sample_u3.pkl")
+failure_records_u = load_pickle_as_df(r"d:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched\OriginDestination_CloakingAreas\shortestPath_u\failure_sample_u_05001957978e7d64c4c542c191feb5e9d5365a13.pkl")
+success_records_u = load_pickle_as_df(r"d:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched\OriginDestination_CloakingAreas\shortestPath_u\success_sample_u_05001957978e7d64c4c542c191feb5e9d5365a13.pkl")
 
 
 #%% SPLIT SHORTEST PATH BY EDGE FOR SPEED LOOKUP
