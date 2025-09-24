@@ -99,10 +99,10 @@ G = load(r"D:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapm
 edges = gpd.read_parquet(r"D:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched\OriginDestination_CloakingAreas\NetworkShortestPath/edges.parquet")
 
 #%% OD data
-sp = gpd.read_parquet(r"d:\Paper2\OD_parquets_final\od_VM1.parquet")
-#sp = gpd.read_parquet(r"d:\Paper2\OD_parquets_final\od_VM2.parquet")
-#sp = gpd.read_parquet(r"d:\Paper2\OD_parquets_final\od_VM3.parquet")
-#sp = gpd.read_parquet(r"d:\Paper2\OD_parquets_final\od_VM4.parquet")
+#sp = gpd.read_parquet(r"d:\Paper2\OD_parquets_final\od_VM1.parquet")
+sp = gpd.read_parquet(r"D:\Paper2_shortestpath_osmways\OD_parquets_final\od_VM2.parquet")
+#sp = gpd.read_parquet(r"D:\Paper2_shortestpath_osmways\OD_parquets_final\od_VM3.parquet")
+#sp = gpd.read_parquet(r"D:\Paper2_shortestpath_osmways\OD_parquets_final_VM4.parquet")
 
 
 
