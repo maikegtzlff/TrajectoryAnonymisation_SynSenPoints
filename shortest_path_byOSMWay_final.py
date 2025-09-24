@@ -7,27 +7,104 @@ import osmnx as ox
 import geopandas as gpd
 from shapely.ops import linemerge
 
-#%% load data
 #%%
+#from pyrosm import OSM, get_data
+#import osmnx as ox
+#import geopandas as gpd
+#import networkx as nx
+#from shapely.geometry import Point, LineString
+#from tqdm import tqdm
+
+
+#output_path = "D:/paper2/Data/Output/cloaking_2sig_100150/traj_cloaked_anotated_mapmatched/OriginDestination_CloakingAreas"
+#gdf = gpd.read_parquet(f"{output_path}/od_restructured_redColumns.parquet")
+#gdf['uid'] = gdf['odid'].str.split('_').str.get(3)
+
+# Get the boundary polygon of Auckland, NZ
+#gdf = gdf[['odid','geometry']]
+#bbox = gdf.total_bounds  # (minx, miny, maxx, maxy)
+#print("Auckland BBOX:", tuple(bbox))
+
+# Get akl network from pbf file
+#bbox_list = [float(x) for x in bbox]
+#akl = OSM(r"D:\paper2\Data\extraData\Geofabrik/new-zealand-250916.osm.pbf", bounding_box=bbox_list)
+#nodes, edges = akl.get_network(network_type="driving", nodes=True)
+
+#print(f"Edges for driving: {edges.shape}")
+#print(f"Nodes for driving: {nodes.shape}")
+
+#G = akl.to_graph(nodes, edges, graph_type="networkx")
+
+# save graph and nodes etc
+#nodes.to_parquet(r"D:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched\OriginDestination_CloakingAreas\NetworkShortestPath/nodes.parquet", index=False)
+#edges.to_parquet(r"D:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched\OriginDestination_CloakingAreas\NetworkShortestPath/edges.parquet", index=False)
+#graph_file = r"D:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched\OriginDestination_CloakingAreas\NetworkShortestPath\graph.joblib"
+#dump(G, graph_file)
+
+
+#%% load data to split over 4 machines
+#df1 = gpd.read_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\shortestPaths_progress_19sep1700\od_restructured_redColumns_split1.parquet")
+#df2 = gpd.read_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\shortestPaths_progress_19sep1700\od_restructured_redColumns_split2.parquet")
+#df = pd.concat([df1, df2])
+#print(df.uid.nunique()) # 95 users = all data
+#print(df.odid.nunique()) # 36,069 odids
+
+# prep data: extract coordinates
+#df['orig'] = df['geometry'].apply(lambda geom: geom.geoms[0])
+#df['dest'] = df['geometry'].apply(lambda geom: geom.geoms[1]) # assumes that multipoint only has two points - which is the case
+# could also do this instead, to take the last point as destination
+# df['dest'] = df['geometry'].apply(lambda geom: geom.geoms[-1])
+#%% split gdf in 4 to run on 4 VMs
+#import geopandas as gpd
+# (1) Approx memory per user
+#user_mem = df.groupby('uid').apply(lambda x: x.memory_usage(index=True, deep=True).sum())
+
+# (2) Sort users by memory (largest first)
+#user_mem_sorted = user_mem.sort_values(ascending=False)
+
+# (3) Prepare 4 groups
+#groups_users = [[] for _ in range(4)]
+#groups_mem   = [0] * 4
+
+# (4) Greedy assignment: always put next heaviest user into the lightest group
+#for uid, mem in user_mem_sorted.items():
+#    idx = min(range(4), key=lambda i: groups_mem[i])
+#    groups_users[idx].append(uid)
+#    groups_mem[idx] += mem
+
+# (5) Build 4 GeoDataFrames
+#gdfs = []
+#for i in range(4):
+#    gdf_i = df[df['uid'].isin(groups_users[i])].copy()
+#    gdf_i = gpd.GeoDataFrame(gdf_i, geometry='geometry', crs=df.crs)
+#    gdfs.append(gdf_i)
+#    print(f"GDF{i+1}: {len(gdf_i)} rows, approx {groups_mem[i]/1e9:.2f} GB")
+
+#from pathlib import Path
+#out_dir = Path(r"D:\Paper2\OD_parquets_final")
+#out_dir.mkdir(parents=True, exist_ok=True)   # create folder tree if needed
+
+#gdfs[0].to_parquet(out_dir / "od_VM1.parquet", index=False)
+#gdfs[1].to_parquet(out_dir / "od_VM2.parquet", index=False)
+#gdfs[2].to_parquet(out_dir / "od_VM3.parquet", index=False)
+#gdfs[3].to_parquet(out_dir / "od_VM4.parquet", index=False)
+
+
+
+
+#%% split this df over 4 to run on four different machines
+# load data
 G = load(r"D:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched\OriginDestination_CloakingAreas\NetworkShortestPath\graph.joblib")
 #nodes = gpd.read_parquet(r"D:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched\OriginDestination_CloakingAreas\NetworkShortestPath/nodes.parquet")
 edges = gpd.read_parquet(r"D:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched\OriginDestination_CloakingAreas\NetworkShortestPath/edges.parquet")
 
-
-#%% sample data
-sp = gpd.read_parquet(r"d:\Paper2\splitD_redoOriginalsplit1A\od_restructured_redColumns_split2.parquet")
-
-# prep data: extract coordinates
-sp['orig'] = sp['geometry'].apply(lambda geom: geom.geoms[0])
-sp['dest'] = sp['geometry'].apply(lambda geom: geom.geoms[1])
+#%% OD data
+sp = gpd.read_parquet(r"d:\Paper2\OD_parquets_final\od_VM1.parquet")
+#sp = gpd.read_parquet(r"d:\Paper2\OD_parquets_final\od_VM2.parquet")
+#sp = gpd.read_parquet(r"d:\Paper2\OD_parquets_final\od_VM3.parquet")
+#sp = gpd.read_parquet(r"d:\Paper2\OD_parquets_final\od_VM4.parquet")
 
 
-#%% reduce sample data
-sp.uid.value_counts()
-#%% reduce sample to the two users with the least odid (heresome have up to 985)
-#7a8c10d03f5ca2e03cbc957771307b3d8af253c7     25
-#60c401ba49b018b3a658ab2a31b07fa5b8a3b365     11
-sp = sp[sp['uid'].isin(['7a8c10d03f5ca2e03cbc957771307b3d8af253c7', '60c401ba49b018b3a658ab2a31b07fa5b8a3b365'])].copy()
 
 
 #%% functions
@@ -86,6 +163,8 @@ def segment_path_by_way(edges_path, way_id_col='id'):
 
 
 
+
+
 #%% parallel processing
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from tqdm import tqdm
@@ -93,8 +172,14 @@ import pickle
 import geopandas as gpd
 import osmnx as ox
 
-success_file = r"D:\Paper2\output\shortestPath_OSMway_final\success_sample_u.pkl"
-failure_file = r"D:\Paper2\output\shortestPath_OSMway_final\failure_sample_u.pkl"
+from pathlib import Path
+
+# (new) output folder
+out_dir = Path(r"D:\Paper2_shortestpath_osmways")
+out_dir.mkdir(parents=True, exist_ok=True)  
+
+success_file = out_dir / "success_sample_u.pkl"
+failure_file = out_dir / "failure_sample_u.pkl"
 cpus = 30  # threads OSRM/OSMNX can use internally
 
 # Clear existing files
@@ -270,7 +355,7 @@ success_gdf = load_pickle_file(r"d:\Paper2\output\shortestPath_OSMway_final\succ
 success_gdf.head()
 
 #%% look at one shortest path
-sp_w = success_gdf[success_gdf['odid']== success_gdf.odid.unique()[2]]
+sp_w = success_gdf[success_gdf['odid']== success_gdf.odid.unique()[2]] # 793_816_20200311_7a8c10d03f5ca2e03cbc957771307b3d8af253c7_5032
 sp_w
 
 
@@ -278,11 +363,11 @@ sp_w
 import geopandas as gpd
 
 # Base map: shortest path lines colored by 'id'
-sp_w['id_str'] = sp_w['id'].astype(str)
+sp_w['osm_way_id'] = sp_w['id'].astype(str)
 
 m = sp_w.explore(
-    column="id_str",   # treat each id as a distinct category
-    cmap="tab20",      # will assign distinct colors
+    column="osm_way_id",   
+    cmap="tab20",      
     tooltip=True,
     popup=True,
     tiles="CartoDB positron",
@@ -296,7 +381,7 @@ gpd.GeoDataFrame(geometry=sp_w['orig']).explore(
     popup=False,
     marker_type='circle',
     radius=1,
-    legend=True           # no separate legend for points
+    legend=True           
 )
 
 # Plot destination points
@@ -307,7 +392,7 @@ gpd.GeoDataFrame(geometry=sp_w['dest']).explore(
     popup=False,
     marker_type='circle',
     radius=1,
-    legend=True           # no separate legend for points
+    legend=True           
 )
 
 # Save and open
