@@ -166,3 +166,72 @@ with open(output_file, 'wb') as f:  # overwrite/create new file
 
         # write result immediately
         pickle.dump(rec, f)
+
+#%%
+records = []
+with open(output_file, 'rb') as f:
+    while True:
+        try:
+            records.append(pickle.load(f))
+        except EOFError:
+            break
+#%%
+len(records)
+#%%
+print(records[0]['uid'])
+print(records[0]['odid'])
+print(records[0]['edges_gdf'].head())      # GeoDataFrame of edges along path
+print(records[0]['segmented_path'].head())  # GeoDataFrame merged by way ID
+print(records[0].get('error'))       # if something went wrong
+
+#%% look for errors in entire pickle
+errors = [r.get('error') for r in records if r.get('error') is not None]
+print(errors) # errors, all processed as expected
+
+#%%
+records[0]['segmented_path'] # missing odid info (that's the most important one)
+
+#%% add odid and uid to gdf
+for rec in records:
+    uid = rec.get('uid')
+    odid = rec.get('odid')
+
+    if 'segmented_path' in rec and rec['segmented_path'] is not None:
+        rec['segmented_path']['uid'] = uid
+        rec['segmented_path']['odid'] = odid
+
+#%%
+records[0]['segmented_path'].head()
+
+#%%
+import pandas as pd
+import geopandas as gpd
+
+# Collect all non-empty segmented_path GeoDataFrames
+gdfs = [r['segmented_path'] for r in records if 'segmented_path' in r and r['segmented_path'] is not None]
+
+# Concatenate into a single GeoDataFrame
+all_segmented_paths = gpd.GeoDataFrame(pd.concat(gdfs, ignore_index=True), crs='EPSG:4326')
+
+all_segmented_paths.head()
+
+#%% add these to the success files
+success_gdf_final = pd.concat([success_gdf, all_segmented_paths])
+success_gdf_final.head()
+
+#%%
+print(success_gdf_final.odid.nunique())
+
+#%%
+from shapely.geometry import Point
+
+success_gdf_final['orig_wkt'] = success_gdf_final['orig'].apply(
+    lambda p: p.wkt if isinstance(p, Point) else None
+)
+success_gdf_final['dest_wkt'] = success_gdf_final['dest'].apply(
+    lambda p: p.wkt if isinstance(p, Point) else None
+)
+
+success_gdf_final = success_gdf_final.drop(columns=['orig', 'dest'])
+
+success_gdf_final.to_parquet(r"D:\Paper2_shortestpath_osmways\shortestpath_osmways_output_final/shortestpath_osmways_output_final.parquet")
