@@ -582,13 +582,15 @@ clkd_shortestpath.to_parquet(r"D:\Paper2_shortestpath_osmways\shortestpath_osmwa
 
 
 #%% look at one shortest path
-print(clkd_shortestpath.head(3).odid.unique())
-example_shortestpath = clkd_shortestpath[clkd_shortestpath['odid']== '22_1037_20191215_ca1785cf9ad0d2b30f7ce72c2aaf45ef95001515_3049']
-example_shortestpath # why is there 7 entries for the same odid - because it is differnt osm ways along the way
+example_odid = clkd_shortestpath.head(15).odid.unique()
+print(example_odid)
+#example_shortestpath = clkd_shortestpath[clkd_shortestpath['odid']== '22_1037_20191215_ca1785cf9ad0d2b30f7ce72c2aaf45ef95001515_3049']
+example_shortestpath = clkd_shortestpath[clkd_shortestpath['odid'].isin(example_odid)]
 
 
-pd.set_option('display.max_columns', None)
-example_shortestpath.head()
+print(example_shortestpath.odid.nunique()) #5 different odid
+example_shortestpath.odid.value_counts() # number of segments per odid
+
 
 
 #%% FILL GAPS IN TRAJECTORIES (introduced by cloaking)
@@ -710,37 +712,6 @@ syn_points_gdf = gpd.GeoDataFrame(
 
 syn_points_gdf
 
-#%% quikcly map this
-import geopandas as gpd
-import os
-import webbrowser
-
-m= example_shortestpath_speed.explore(
-    column='osm_id',           
-    categorical=True, 
-    weight=20,
-    opacity=0.7,
-    tooltip=['odid', 'uid'],            
-    tiles='CartoDB positron',         # grey basemap
-    zoom_start=14
-)
-
-syn_points_gdf.explore(
-    m=m,                               
-    column='speed_mps',               
-    cmap='Reds',
-    tooltip=['speed_mps', 'speed_source', 'odid', 'synpoint_id'],  
-    marker_kwds={'radius': 2, 'fillOpacity': 0.5}
-
-)
-
-# --- save map to HTML ---
-map_file = os.path.join(os.getcwd(), "trajectory_map.html")
-m.save(map_file)
-
-# --- open in default browser ---
-webbrowser.open(f'file://{map_file}', new=2)
-
 
 #%% (2) downsample  to show randomness
 import random
@@ -774,10 +745,53 @@ d_syn_points_gdf["synpoint_id"] = d_syn_points_gdf.groupby("odid").cumcount() + 
 
 d_syn_points_gdf
 #%%
-d_syn_points_gdf.plot()
+import matplotlib.pyplot as plt
+
+d_syn_points_gdf.plot(
+    column='odid',       
+    legend=True,         
+    markersize=5,        
+    alpha=0.6,          
+    figsize=(8, 8),      
+    cmap='tab20'         
+)
+plt.title("Synthetic points colored by odid")
+plt.show()
 
 
 #%% (3) must join syn traj to cloaked traj
 # odid must have info on origin an destination point_id_t
 # i.e., 22_1037_20191215_ca1785cf9ad0d2b30f7ce72c2aaf45ef95001515_3049
 # connecting point 22 to 1037 for user ca1785cf9ad0d2b30f7ce72c2aaf45ef95001515 on  20191215?
+
+#%% quikcly map this
+import geopandas as gpd
+import os
+import webbrowser
+
+m= example_shortestpath_speed.explore(
+    column='odid',           
+    categorical=True, 
+    weight=20,
+    opacity=0.7,
+    tooltip=['odid', 'uid'],            
+    tiles='CartoDB positron',         # grey basemap
+    zoom_start=14
+)
+
+d_syn_points_gdf.explore(
+    m=m,                               
+    column='odid',               
+    cmap='tab20',
+    tooltip=['speed_mps', 'speed_source', 'odid', 'synpoint_id'],  
+    marker_kwds={'radius': 2, 'fillOpacity': 0.5}
+
+)
+
+# --- save map to HTML ---
+map_file = os.path.join(os.getcwd(), "trajectory_map.html")
+m.save(map_file)
+
+# --- open in default browser ---
+webbrowser.open(f'file://{map_file}', new=2)
+
