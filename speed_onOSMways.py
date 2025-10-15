@@ -325,6 +325,7 @@ nearestw_shortestpath_speed_5to150kmh.to_parquet(r"D:\Paper2_shortestpath_osmway
 #%%
 import geopandas as gpd
 nearestw_shortestpath_speed_5to150kmh = gpd.read_parquet(r"D:\Paper2_shortestpath_osmways\shortestpath_osmways_output_final\speed/traj_osmid_shortestpath_speed_kmh_5to150kmh.parquet")
+nearestw_shortestpath_speed_5to150kmh.head()
 
 #%% Median speed on road network segment lookup based on 
 # season
@@ -377,17 +378,17 @@ nearestw_shortestpath_speed_5to150kmh.head()
 import pandas as pd
 # Group by season, user, and OSM ID
 # by user
-grouped_u = nearestw_shortestpath_speed_5to150kmh.groupby(["uid", "season", "osm_id", "hour_of_day"])["speed_kmh"]
+grouped_u = nearestw_shortestpath_speed_5to150kmh.groupby(["uid", "season", "osm_id", "hour_of_day"])["speed"]
 # Aggregate statistics
 speed_stats_u = grouped_u.agg(["min", "median", "mean", "max", "std", "count"]).reset_index()
 speed_stats_u = speed_stats_u.round(2)
 
 speed_stats_u = speed_stats_u.rename(columns={
-    "min": "u_min_speed_kmh",
-    "median": "u_median_speed_kmh",
-    "mean": "u_mean_speed_kmh",
-    "max": "u_max_speed_kmh",
-    "std": "u_std_speed_kmh",
+    "min": "u_min_speed_ms",
+    "median": "u_median_speed_ms",
+    "mean": "u_mean_speed_ms",
+    "max": "u_max_speed_ms",
+    "std": "u_std_speed_ms",
     "count": "u_count"
 })
 
@@ -395,36 +396,37 @@ print(speed_stats_u['u_count'].median())
 print(speed_stats_u.head())
 
 #%% all users
-grouped = nearestw_shortestpath_speed_5to150kmh.groupby(["season", "osm_id", "hour_of_day"])["speed_kmh"]
+grouped = nearestw_shortestpath_speed_5to150kmh.groupby(["season", "osm_id", "hour_of_day"])["speed"]
 # Aggregate statistics
 speed_stats = grouped.agg(["min", "median", "mean", "max", "std", "count"]).reset_index()
 speed_stats = speed_stats.round(2)
 
 speed_stats = speed_stats.rename(columns={
-    "min": "min_speed_kmh",
-    "median": "median_speed_kmh",
-    "mean": "mean_speed_kmh",
-    "max": "max_speed_kmh",
-    "std": "std_speed_kmh"
+    "min": "min_speed_ms",
+    "median": "median_speed_ms",
+    "mean": "mean_speed_ms",
+    "max": "max_speed_ms",
+    "std": "std_speed_ms"
 })
 
 print(speed_stats['count'].median())
 print(speed_stats.head())
 #%% all users, not taking season into account
-grouped = nearestw_shortestpath_speed_5to150kmh.groupby(["osm_id", "hour_of_day"])["speed_kmh"]
+grouped = nearestw_shortestpath_speed_5to150kmh.groupby(["osm_id", "hour_of_day"])["speed"]
 speed_stats_ns = grouped.agg(["min", "median", "mean", "max", "std", "count"]).reset_index()
 speed_stats_ns = speed_stats_ns.round(2)
 
 speed_stats_ns = speed_stats_ns.rename(columns={
-    "min": "ns_min_speed_kmh",
-    "median": "ns_median_speed_kmh",
-    "mean": "ns_mean_speed_kmh",
-    "max": "ns_max_speed_kmh",
-    "std": "ns_std_speed_kmh"
+    "min": "ns_min_speed_ms",
+    "median": "ns_median_speed_ms",
+    "mean": "ns_mean_speed_ms",
+    "max": "ns_max_speed_ms",
+    "std": "ns_std_speed_ms"
 })
 
 print(speed_stats_ns['count'].median())
 print(speed_stats_ns.head())
+
 
 
 #%% ignore 0 counts
@@ -442,14 +444,6 @@ wayids = clkd_shortestpath.id.unique()
 
 speed_stats["osm_id"].isin(wayids).all() # true, all osmid have at least one speed record - but for each season and hour combination?
 # nope
-#%%
-def check_all_osm_ids(group):
-    # Returns True if all osm_ids in the list are in this group
-    return set(wayids).issubset(set(group["osm_id"]))
-
-#speed_stats.groupby(["season", "hour"]).apply(check_all_osm_ids).reset_index(name="all_osm_ids_present")
-# all false, i.e., no group has speeds for every combination
-speed_stats.groupby(["hour"]).apply(check_all_osm_ids).reset_index(name="all_osm_ids_present") # still false
 
 #%% how about when not looking at the season?
 
@@ -477,10 +471,9 @@ speed_stats_h_s.head()
 
 
 #%% get speed in m/s instead of kmh
-speed_stats_h_s['u_median_speed_ms'] = round(speed_stats_h_s['u_median_speed_kmh'] / 3.6, 2)
-speed_stats_h_s['median_speed_ms'] = round(speed_stats_h_s['median_speed_kmh'] / 3.6, 2)
-speed_stats_ns['ns_median_speed_ms'] = round(speed_stats_ns['ns_median_speed_kmh'] / 3.6, 2)
-
+#speed_stats_h_s['u_median_speed_ms'] = round(speed_stats_h_s['u_median_speed_kmh'] / 3.6, 2)
+#speed_stats_h_s['median_speed_ms'] = round(speed_stats_h_s['median_speed_kmh'] / 3.6, 2)
+#speed_stats_ns['ns_median_speed_ms'] = round(speed_stats_ns['ns_median_speed_kmh'] / 3.6, 2)
 #%%
 speed_stats_h_s.rename(columns={'count': 'count_seasons'}, inplace=True)
 speed_stats_ns.rename(columns={'count': 'count_nseason'}, inplace=True)
@@ -488,6 +481,7 @@ speed_stats_ns.rename(columns={'count': 'count_nseason'}, inplace=True)
 speed_stats_h_s = speed_stats_h_s.merge(speed_stats_ns, on= ['osm_id', 'hour_of_day'])
 speed_stats_h_s.head()
 
+#%%
 
 
 
@@ -579,6 +573,8 @@ clkd_shortestpath.head()
 #%% export updated shortest path
 clkd_shortestpath.to_parquet(r"D:\Paper2_shortestpath_osmways\shortestpath_osmways_output_final/shortestpath_osmways_output_final_timestampsFixed.parquet")
 
+#%%
+clkd_shortestpath = gpd.read_parquet(r"D:\Paper2_shortestpath_osmways\shortestpath_osmways_output_final/shortestpath_osmways_output_final_timestampsFixed.parquet")
 
 
 #%% look at one shortest path
@@ -592,7 +588,9 @@ print(example_shortestpath.odid.nunique()) #5 different odid
 example_shortestpath.odid.value_counts() # number of segments per odid
 
 
-
+#%% run on all shortest paths
+print(clkd_shortestpath.odid.nunique())
+example_shortestpath = clkd_shortestpath.copy() # 30,058 shortest paths to process
 #%% FILL GAPS IN TRAJECTORIES (introduced by cloaking)
 # (1) add points on shortest path - distance based on speed
 # add synthetic points based on shortest path geometry and speed info
@@ -603,18 +601,16 @@ if ~example_shortestpath.geometry.apply(lambda g: isinstance(g, LineString)).any
 
 
 #%% get speed infor for each osm_id, uid and hour/season
-
-# uid for user - but merge takes long...
 speed_stats_h_s_red = speed_stats_h_s[['uid', 'season', 'osm_id', 'hour_of_day', 'u_median_speed_ms', 'u_count', 'median_speed_ms', 'count_seasons', 'ns_median_speed_ms', 'count_nseason']].copy()
 example_shortestpath_speed = example_shortestpath.merge(speed_stats_h_s_red, on = ['uid', 'osm_id', 'hour_of_day', 'season'], how= 'left')
 example_shortestpath_speed 
+
+
 # only two osm ways have a median speed by user and hour and season
 # only one osm way does not have a median speed value based on all users at this hour and season
 #%% look at speed data, available for each osm way?
 cols = ['u_median_speed_ms', 'median_speed_ms', 'ns_median_speed_ms', 'maxspeed_ms']
-
 example_shortestpath_speed['speed_data'] = example_shortestpath_speed[cols].notna().any(axis=1)
-example_shortestpath_speed
 
 #%% add info on speed source
 import numpy as np
@@ -636,15 +632,91 @@ example_shortestpath_speed
 
 
 
-#%% is speed data vailable for all osm ways?
-print((~example_shortestpath_speed['speed_data']).any()) # expect False, want all to be True
-# False, i.e., all ways have a speed assigned, can calculate syn traj
 
 #%% final speed column
 cols_priority = ['u_median_speed_ms', 'median_speed_ms', 'ns_median_speed_ms', 'maxspeed_ms']
 # copy first non-NaN value in priority order
 example_shortestpath_speed['final_speed_ms'] = example_shortestpath_speed[cols_priority].bfill(axis=1).iloc[:, 0]
 example_shortestpath_speed # now we have one gdf with the line geometry and speed info 
+
+
+#%% is speed data vailable for all osm ways?
+print((~example_shortestpath_speed['speed_data']).any()) # expect False, want all to be True
+# False, i.e., all ways have a speed assigned, can calculate syn traj
+
+#%% look at the ones that have False values
+missing_speed = example_shortestpath_speed[~example_shortestpath_speed['speed_data']].osm_id.unique() # 13,766 rows
+print(len(missing_speed)) #2,569
+
+
+#%% take speed from any hour and season
+#%% all users, not taking hour into account either
+grouped = nearestw_shortestpath_speed_5to150kmh.groupby(["osm_id"])["speed"]
+speed_stats_nsnh = grouped.agg(["min", "median", "mean", "max", "std", "count"]).reset_index()
+speed_stats_nsnh = speed_stats_nsnh.round(2)
+
+speed_stats_nsnh = speed_stats_nsnh.rename(columns={
+    "min": "nsnh_min_speed_ms",
+    "median": "nsnh_median_speed_ms",
+    "mean": "nsnh_mean_speed_ms",
+    "max": "nsnh_max_speed_ms",
+    "std": "nsnh_std_speed_ms"
+})
+
+print(speed_stats_nsnh['count'].median()) # 2
+print(speed_stats_nsnh.head())
+
+speed_stats_nsnh.rename(columns={'count': 'count_nseasonnh'}, inplace=True)
+
+#%%
+speed_stats_nsnh_red = speed_stats_nsnh[['osm_id', 'nsnh_median_speed_ms', 'count_nseasonnh']].copy()
+speed_stats_nsnh_red
+#%%
+speed_stats_nsnh_fill = speed_stats_nsnh_red[speed_stats_nsnh_red['osm_id'].isin(missing_speed)]
+print(speed_stats_nsnh_fill.osm_id.nunique()) # 1,274 osm_id have speed data when taking all users at any time of the day into account
+
+#%% still not all ways covered though 
+missing_speed_df = example_shortestpath_speed[~example_shortestpath_speed['speed_data']] # 13,766 rows
+print(missing_speed_df.osm_id.nunique()) #2,569
+
+# add some speed data
+missing_speed_df = missing_speed_df.merge(speed_stats_nsnh_fill, on= ['osm_id'], how='left')
+missing_speed_df
+
+#%% replace nan final speed with nsnh_speed
+# condition: nsnh_median_speed_ms is not NaN
+cond = missing_speed_df['nsnh_median_speed_ms'].notna()
+
+# replace final_speed_ms, speed_data, and speed_source where the condition is True
+missing_speed_df.loc[cond, 'final_speed_ms'] = missing_speed_df.loc[cond, 'nsnh_median_speed_ms']
+missing_speed_df.loc[cond, 'speed_data'] = True
+missing_speed_df.loc[cond, 'speed_source'] = 'all users, all seasons, any time'
+missing_speed_df
+
+#%%
+missing_speed_df_final = missing_speed_df[~missing_speed_df['speed_data']]
+print(len(missing_speed_df_final))
+print(missing_speed_df_final.osm_id.nunique()) #1295
+#%%
+missing_speed_df_final.length_m.median()
+
+#%% drop osm ways with missing speed info from the df
+print(len(missing_speed_df))
+missing_speed_df = missing_speed_df[missing_speed_df['speed_data']]
+print(len(missing_speed_df))
+missing_speed_df
+
+#%% add this back to df
+print(len(example_shortestpath_speed))
+example_shortestpath_speed = example_shortestpath_speed[example_shortestpath_speed['speed_data']]
+print(len(example_shortestpath_speed))
+
+example_shortestpath_speed = pd.concat([example_shortestpath_speed, missing_speed_df])
+print(len(example_shortestpath_speed))
+
+#%%
+example_shortestpath_speed.to_parquet(r"D:\Paper2_shortestpath_osmways\shortestpath_osmways_output_final/shortestpath_osmways_output_final_timestampsFixed_speedAvailable.parquet")
+
 
 #%% (1) add synthetic trajectory points at every second
 import numpy as np
@@ -672,6 +744,7 @@ rows_expanded = example_shortestpath_speed.loc[example_shortestpath_speed.index.
 # --- compute distances per segment ---
 distances_list = []
 leftover = 0
+example_shortestpath_speed = example_shortestpath_speed.reset_index(drop=True)
 for i, row in example_shortestpath_speed.iterrows():
     n = num_points[i]
     if n > 0:
@@ -702,12 +775,63 @@ rows_expanded['speed_source'] = rows_expanded['speed_source']
 rows_expanded['odid'] = rows_expanded['odid']
 rows_expanded['uid'] = rows_expanded['uid']
 
+#%%
+syn_sinterval = 1  # seconds between points
+
+# compute spacing
+speed_mps = example_shortestpath_speed['final_speed_ms'].values
+segment_lengths = example_shortestpath_speed['length_m'].values
+spacing = speed_mps * syn_sinterval
+
+# compute number of points per segment
+num_points = np.floor(segment_lengths / spacing).astype(int)
+
+# expand rows
+rows_expanded = example_shortestpath_speed.loc[example_shortestpath_speed.index.repeat(num_points)].reset_index(drop=True)
+
+# distances along each line
+distances_list = [np.linspace(0, row.length_m, n, endpoint=False) if n>0 else np.array([]) 
+                  for row, n in zip(example_shortestpath_speed.itertuples(), num_points)]
+distances = np.concatenate(distances_list)
+
+# interpolate geometry
+all_points = []
+idx = 0
+for row, n in zip(example_shortestpath_speed.itertuples(), num_points):
+    if n > 0:
+        d = distances[idx: idx + n]
+        all_points.extend([row.geometry.interpolate(dist) for dist in d])
+        idx += n
+rows_expanded['geometry'] = all_points
+
+# times
+rows_expanded['time_sec_sinceOrigin'] = np.arange(len(rows_expanded)) * syn_sinterval
+rows_expanded['unix'] = example_shortestpath_speed['unix_timestamp_origin'].repeat(num_points).reset_index(drop=True) \
+                        + rows_expanded['time_sec_sinceOrigin']
+
+# copy other columns
+rows_expanded['speed_mps'] = example_shortestpath_speed['final_speed_ms'].repeat(num_points).reset_index(drop=True)
+rows_expanded['speed_source'] = example_shortestpath_speed['speed_source'].repeat(num_points).reset_index(drop=True)
+rows_expanded['odid'] = example_shortestpath_speed['odid'].repeat(num_points).reset_index(drop=True)
+rows_expanded['uid'] = example_shortestpath_speed['uid'].repeat(num_points).reset_index(drop=True)
+
 # --- create GeoDataFrame ---
 syn_points_gdf = gpd.GeoDataFrame(
     rows_expanded[['geometry', 'unix', 'time_sec_sinceOrigin', 'osm_id', 'speed_mps', 'speed_source', 'odid', 'uid']],
     crs=example_shortestpath_speed.crs
 )
 
+
+
+syn_points_gdf
+
+#%% # --- compute time since origin per odid ---
+syn_points_gdf['time_sec_sinceOrigin'] = syn_points_gdf.groupby('odid').cumcount() * syn_sinterval
+
+# --- compute unix timestamp per odid ---
+# first get the origin unix per odid
+origin_unix = example_shortestpath_speed.set_index('odid')['unix_timestamp_origin'].to_dict()
+syn_points_gdf['unix'] = syn_points_gdf['odid'].map(origin_unix) + syn_points_gdf['time_sec_sinceOrigin']
 
 
 syn_points_gdf
@@ -747,7 +871,7 @@ d_syn_points_gdf
 #%%
 import matplotlib.pyplot as plt
 
-d_syn_points_gdf.plot(
+d_syn_points_gdf.head(300).plot(
     column='odid',       
     legend=True,         
     markersize=5,        
@@ -758,18 +882,33 @@ d_syn_points_gdf.plot(
 plt.title("Synthetic points colored by odid")
 plt.show()
 
+#%%
+print(d_syn_points_gdf.time_sec_sinceOrigin.min())
+print(d_syn_points_gdf.time_sec_sinceOrigin.max())
+print(d_syn_points_gdf.time_sec_sinceOrigin.median())
+
+# how can i control whetehr the times since origin are correct?
 
 #%% (3) must join syn traj to cloaked traj
 # odid must have info on origin an destination point_id_t
 # i.e., 22_1037_20191215_ca1785cf9ad0d2b30f7ce72c2aaf45ef95001515_3049
 # connecting point 22 to 1037 for user ca1785cf9ad0d2b30f7ce72c2aaf45ef95001515 on  20191215?
 
+
+#%%
+print(d_syn_points_gdf.head(300).odid.nunique())
+sample_odid = d_syn_points_gdf.head(300).odid.unique()
+sample_example_shortestpath_speed = example_shortestpath_speed[example_shortestpath_speed['odid'].isin(sample_odid)]
+print(len(sample_example_shortestpath_speed))
+#%%
+sample_d_syn_points_gdf = d_syn_points_gdf[d_syn_points_gdf['odid'].isin(sample_odid)]
+
 #%% quikcly map this
 import geopandas as gpd
 import os
 import webbrowser
 
-m= example_shortestpath_speed.explore(
+m= sample_example_shortestpath_speed.explore(
     column='odid',           
     categorical=True, 
     weight=20,
@@ -779,13 +918,12 @@ m= example_shortestpath_speed.explore(
     zoom_start=14
 )
 
-d_syn_points_gdf.explore(
+sample_d_syn_points_gdf.explore(
     m=m,                               
     column='odid',               
     cmap='tab20',
     tooltip=['speed_mps', 'speed_source', 'odid', 'synpoint_id'],  
     marker_kwds={'radius': 2, 'fillOpacity': 0.5}
-
 )
 
 # --- save map to HTML ---
