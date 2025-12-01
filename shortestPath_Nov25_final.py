@@ -249,7 +249,66 @@ failed_routes.status.unique()
 
 
 
+
 #%% read in sucesses to calculate shares of fail
+from shapely import wkb
+
 files = glob.glob(f"{folder}/segments_chunk*.parquet")
 shortestpath_df = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
-shortestpath_df.head()
+shortestpath_df["geometry"] = shortestpath_df["geometry"].apply(wkb.loads)
+shortestpath_gdf = gpd.GeoDataFrame(shortestpath_df, geometry="geometry", crs="EPSG:4326")
+shortestpath_gdf.head()
+
+#%%
+failed = failed_routes.odid.nunique()
+success = shortestpath_gdf.odid.nunique()
+
+print(failed) # 3615
+print(success) # 32,454
+
+total = failed + success
+print(total)
+percentage = failed / total * 100
+
+print(f"{percentage:.2f}%")
+
+#%% for each odid, drop duplicates
+# Count duplicate rows per odid
+duplicates_per_odid = (
+    shortestpath_gdf
+    .groupby('odid')
+    .apply(lambda x: x.duplicated(keep=False).sum())
+    .reset_index(name='num_duplicate_rows')
+)
+
+print(duplicates_per_odid)
+
+#%% not all of them have duplicates
+(duplicates_per_odid['num_duplicate_rows'] > 0).sum() # 6082 - same number as "broken" odid before
+
+#%% drop the duplicates anyways
+# Drop duplicate rows considering all columns, but keep the first per odid
+shortestpath_gdf_cleaned = shortestpath_gdf.drop_duplicates(subset=shortestpath_gdf.columns, keep='first')
+print(shortestpath_gdf_cleaned)
+
+
+#%% look for missing edges on shortest path
+# add a segment id to keep df sortedt
+shortestpath_gdf_cleaned["segment"] = shortestpath_gdf_cleaned.groupby("odid").cumcount()
+shortestpath_gdf_cleaned["odid_segmentid"] = shortestpath_gdf_cleaned["segment"].astype(str) + "_odid_" + shortestpath_gdf_cleaned["odid"].astype(str)
+shortestpath_gdf_cleaned.head()
+
+
+#%% now compare v with next u
+# for each odid, shift u up to compare with  v
+shortestpath_gdf_cleaned["next_u"] = shortestpath_gdf_cleaned.groupby("odid")["u"].shift(-1) # if there is no next row next_u becomes NaN
+# and ignore the NaN
+shortestpath_gdf_cleaned["noSegmentMissing"] = (
+    shortestpath_gdf_cleaned["v"] == shortestpath_gdf_cleaned["next_u"]
+) | shortestpath_gdf_cleaned["next_u"].isna()
+# results
+shortestpath_gdf_cleaned["noSegmentMissing"].unique() # only expected True
+
+
+
+
