@@ -1,47 +1,125 @@
 #%%
 import geopandas as gpd
-success_gdf_final = gpd.read_parquet(r"D:\Paper2_shortestpath_osmways\shortestpath_osmways_output_final/shortestpath_osmways_output_final.parquet")
+success_gdf_final = gpd.read_parquet(r"D:\paper2\Data\shortestpath_output/cloaked_od_shortestpaths_final.parquet")
 # get osm way id covered by shortest path
-wayids = success_gdf_final.id.unique()
+wayids = success_gdf_final.id.unique() 
 
 #%% now get geometries of these - full geometries not the ones covered by shortest path
-roads_path = r"D:\paper2\Data\extraData\Geofabrik\new-zealand-latest-free.shp\gis_osm_roads_free_1.shp"
-roads_gdf = gpd.read_file(roads_path)
+#roads_path = r"D:\paper2\Data\extraData\Geofabrik\new-zealand-latest-free.shp\gis_osm_roads_free_1.shp"
+#roads_gdf_georabrik = gpd.read_file(roads_path)
 
-print(roads_gdf.crs)
-roads_gdf.head()
+#print(roads_gdf_georabrik.crs)
+#roads_gdf_georabrik.head()
 
 #%% find matching geometries
-print(roads_gdf['osm_id'].dtype)
-wayids.dtype
-#%%
-print(len(roads_gdf)) # 740,797  
-roads_gdf['osm_id'] = roads_gdf['osm_id'].astype('int64')
-ways_geom = roads_gdf[roads_gdf['osm_id'].isin(wayids)]
-print(len(wayids)) # # 14,273
-print(len(ways_geom)) # 14,273
-ways_geom 
-
-#%% instead of length look at unique osm_id
-print(roads_gdf['osm_id'].nunique()) # 740,797 , same as length, ie each osmid only has one geometry in this gdf
-print(len(wayids)) # 14,273
+#print(roads_gdf_georabrik['osm_id'].dtype)
+#wayids.dtype
 
 #%%
-ways_geom.to_parquet(r"D:\Paper2_shortestpath_osmways\shortestpath_osmways_output_final\speed/roadsOnShortestPath.parquet")
+#print(len(roads_gdf_georabrik)) # 740,797  
+#roads_gdf_georabrik['osm_id'] = roads_gdf_georabrik['osm_id'].astype('int64')
+#ways_geom = roads_gdf_georabrik[roads_gdf_georabrik['osm_id'].isin(wayids)]
+#print(len(wayids)) # 23,700 list of osm ids covering shortest paths
+#print(len(ways_geom)) # 23,613 matching found geometries
+#ways_geom 
 
-#%% find trajectory points on these roads
+#%% look at 'missing' roads
+#ways_geom_ids = ways_geom["osm_id"].unique()
+#ways_geom_ids
+
+#%%
+#print(len(wayids))
+#print(len(ways_geom_ids))
+#missingids = list(set(wayids) - set(ways_geom_ids))
+#missingids
+#%%
+#print(pd.Series(wayids).nunique()) #23,700
+#print(pd.Series(ways_geom_ids).nunique()) #23,613
+
+#print(pd.Series(wayids).nunique() - pd.Series(ways_geom_ids).nunique())
+#print(pd.Series(missingids).nunique()) # both 87
+# 87 edges are part of the shortest path but not in the roads gdf from geofabrik
+
+
+#%% look at those shortest path segments
+#missing_osm_edges = success_gdf_final[success_gdf_final['id'].isin(missingids)]
+#missing_osm_edges
+#%%
+#print(len(missing_osm_edges)) # 1537
+#print(missing_osm_edges.id.nunique()) # 87 - so these edges are part of multiple shortest paths
+#missing_osm_edges.head() # have u and v as well as edge id
+
+
+#%% look at edges
+from joblib import load
+#G = load(r"D:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched\OriginDestination_CloakingAreas\NetworkShortestPath\graph.joblib")
+
+#nodes = gpd.read_parquet(r"D:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched\OriginDestination_CloakingAreas\NetworkShortestPath/nodes.parquet")
+edges = gpd.read_parquet(r"D:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched\OriginDestination_CloakingAreas\NetworkShortestPath/edges.parquet")
+edges.head()
+# edges != roads gdf
+#%% 
+edges.columns # do have a maxspeed column! and id and u and v
+# why work this the osm shapefile when we have the edges. 
+# should not be any missing edges here
+# the only "issue" is that ede_ids are not unique and i have not set unique edges_ids before running the shortest path
+# so must disolve based on id first
+# also makes more sense to calculate speeds on the full road
+
+#%% dissolve based on edge id
+# but check first: is the maxpseed always the same per unique edge id?
+uniq_maxpeed = edges.groupby("id")["maxspeed"].nunique()
+e_multi_speed = uniq_maxpeed[uniq_maxpeed > 1]
+e_multi_speed # empty, ie all have only one maxspeed per edge id (or none)
+
+#%%
+pd.set_option('display.max_columns', None)
+edges.head()
+#%%  now dissolve based on id
+edges_dissolved = edges.dissolve(
+    by="id",
+    aggfunc={
+        "u": "first",
+        "v": "last",
+        "name": lambda x: list(x.unique()),
+        "length": "sum",      
+        "maxspeed": "first",  # checked that there is only one
+        "oneway": lambda x: list(x.unique()),
+        "surface": lambda x: list(x.unique())       
+    }
+).reset_index()
+
+edges_dissolved
+
+#%% export edges dissolved
+edges_dissolved.to_parquet(r"D:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched\OriginDestination_CloakingAreas\NetworkShortestPath/edges_dissolved.parquet")
+
+#%% now look for edges along shortest path
+ways_geom = edges_dissolved[edges_dissolved['id'].isin(wayids)]
+print(len(wayids)) # 23,700 list of osm ids covering shortest paths
+print(len(ways_geom)) # 23,700 matching found geometries
+print(ways_geom.id.nunique())
+ways_geom.head() # geometries are multilinestrings...
+
+#%%
+print(edges.geom_type.value_counts())
+print(ways_geom.geom_type.value_counts()) # dissolve results in MultiLineString, i.e.e, line segments were not touching
+
+#%%
+ways_geom.to_parquet(r"D:\paper2\Data\shortestpath_output/edgesdissolved_shortestpath_geom.parquet")
+
+
+#%% find trajectory points on these roads to calculate speed
+%%time
 from pathlib import Path
+import pandas as pd
+import geopandas as gpd
 
 folder = Path(r"D:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched\tid_traj_cloaked_anotated_mapmatched_attributes_updatedMMsuccess")
 # make a list of all .parquet files in that folder (and subfolders if needed)
 files = sorted(folder.glob("*.parquet"))
 
-#%%
-import geopandas as gpd
-import pandas as pd
-from pathlib import Path
-
-out_file = Path(r"D:\paper2\Data\merged_all.parquet")
+#out_file = Path(r"D:\paper2\Data\shortestpath_output\tid_traj_cloaked_anotated_mapmatched_attributes_updatedMMsuccess.parquet")
 first = True
 
 from shapely import wkb
@@ -49,75 +127,157 @@ dfs = []
 for f in files:
     df = pd.read_parquet(f)
     dfs.append(df)
+#%%
+any(df.match_geometry.notna().any() for df in dfs) # ok some dfs have a matched geometry
+#%%
+[i for i, df in enumerate(dfs) if df.match_geometry.notna().any()]
+#%%
+dfs[7].match_geometry
+#%%
+type(dfs[7].match_geometry.iloc[0])
+#%%
+from shapely import wkb
+import pandas as pd
+df = dfs[7].copy()
+df["geom"] = df.match_geometry.apply(
+    lambda x: wkb.loads(x) if isinstance(x, (bytes, bytearray)) and pd.notna(x) else None
+)
 
-big = pd.concat(dfs, ignore_index=True)
-big['geometry'] = big['geometry'].apply(wkb.loads)
-gdf = gpd.GeoDataFrame(big, geometry='geometry', crs=4326)
+df[['geom', 'match_geometry']]
+# works, so applly to full df
+
+#%% 18:09
+traj_mm = pd.concat(dfs, ignore_index=True)
+#traj_mm['match_geometry'] = traj_mm['match_geometry'].apply(wkb.loads) # shouldn't this be set to match_geometry?
+traj_mm["geom"] = traj_mm.match_geometry.apply(
+    lambda x: wkb.loads(x) if isinstance(x, (bytes, bytearray)) and pd.notna(x) else None
+)
+#%%
+traj_mm.head()
+#%%
+traj_mm = gpd.GeoDataFrame(traj_mm, geometry='geom', crs=4326)
+
+#traj_mm.to_parquet(out_file, index=False)
+# 27.56GB RAM at 14:14 - loading in trajectories
+# 32Gb at 14:25
+# 34GB at 14:30
+# dine before 15:15, says 38 minutes
+# now ~73GB of ram
+
+# ran out of RAM, had to restart and load data again
+# 5:15pm
+# wall time 30 minutes
+
+#%% COMPARE GEOMETRY COLUMMS TO ENSURE GEOMETRY IS SET TO MAP-MACTHED POINTS
+traj_mm[['geometry', 'geom', 'match_xy_tuple']]
+
+#%% look at match distances
+print(traj_mm.loc[traj_mm.match_distance != -9999, "match_distance"].min())
+print(traj_mm.match_distance.median()) # 18 from the house to the road
+print(traj_mm.match_distance.max())
+
+#%%
+import matplotlib.pyplot as plt
+
+# Plot histogram
+plt.figure(figsize=(10,6))
+plt.hist(traj_mm['match_distance'], bins=50, color='skyblue', edgecolor='black')
+plt.xlabel('Match Distance')
+plt.ylabel('Frequency')
+plt.title('Histogram of traj_mm.match_distance')
+plt.grid(True)
+plt.show()
 
 
-#%% must buffer trajectory points
-gdf.to_crs(2193, inplace=True) # buffering in m
+#%% REMOVE POINTS THAT ARE NOT MAP-MATCHED
+traj_mm[traj_mm['final_is_matched']==True][['final_is_matched', 'geom', 'match_xy_tuple']] # looks good
+#%%
+traj_mm = traj_mm[traj_mm['final_is_matched']==True].copy()
+
+#%%
+print(f"{traj_mm.memory_usage(deep=True).sum() / 1024**3:.2f} GB") # 27GB
+#%% save as one parquet file
+traj_mm.to_parquet(r"D:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched/traj_mm.parquet", index=False)
+
+
+#%% trajectory points and edges must have the same crs
+traj_mm.to_crs(2193, inplace=True) # buffering in m
 ways_geom.to_crs(2193, inplace=True) # must be the same crs for intersect
-print(gdf.crs)
+print(traj_mm.crs)
 print(ways_geom.crs)
 
-#gdf['buffer2m'] = gdf.geometry.buffer(2)
-#gdf.set_geometry("buffer2m", inplace=True)
-
-
+#%% 
 #%%
-#import geopandas as gpd
-#matches = gpd.sjoin(
-#    gdf,
-#    ways_geom,
-#    how="left",          
-#    predicate="intersects" 
-#)
-
-#%%
-#matches.osm_id.unique() # some nan -->  spatial join  did not work
-
-#%%
-#print("no match", matches.osm_id.isna().sum())
-#print("match", matches.osm_id.notna().sum())
+traj_mm.final_is_matched.unique() # includes False, should only be True
+# 'match_roadname', 'match_distance' could also be of interes
 
 
 
 
-# %% trz nearest edge instead
-#gdf.set_geometry('geometry', inplace=True)
-#print(gdf.geometry)
-
+#%% find nearest edge instead
+#nearestw = gpd.sjoin_nearest(traj_mm, ways_geom[['osm_id', 'geometry']], how='left')
 # PROBLEM WHEN USING ways_geom: each point is assigned a line in this gdf, 
 # no matter how far away 
 # and cant tell whether there is a closer road to the point because those roads have been removed from the df
 # so apply join to the full road netwok, 
 # then select onlzy those points on a road that represents a shortest path
 
-roads_gdf.to_crs(2193, inplace=True) # must be the same crs for intersect
+edges_dissolved.to_crs(2193, inplace=True) # must be the same crs for intersect
+#nearestw = gpd.sjoin_nearest(traj_mm, edges_dissolved[['id', 'geometry']], how='left') # only keeping information from these columns
+nearestw = gpd.sjoin_nearest(traj_mm, edges_dissolved, how='left',  distance_col='dist_to_edge') # keep all columns from edges_dissolved and keep track of the (euclidean) distance between point and assigned edge
+# could also limit the search radius
+# nearestw = gpd.sjoin_nearest(traj_mm, edges_dissolved, how='left',  distance_col='dist_to_edge', max_distance=10) # distances are in CRS units
 
-#nearestw = gpd.sjoin_nearest(gdf, ways_geom[['osm_id', 'geometry']], how='left')
-nearestw = gpd.sjoin_nearest(gdf, roads_gdf[['osm_id', 'geometry']], how='left')
 
 
-#%% now filter for points on shortest paths
-nearestw['osm_id'] = nearestw['osm_id'].astype('int64')
-nearestw_shortestpath = nearestw[nearestw['osm_id'].isin(wayids)]
-print(nearestw_shortestpath)
 
-#%%
-len(nearestw_shortestpath) # 5,053,616
+#%% look at geometry of nearestw - should be point
+print(nearestw.geom_type.value_counts()) # 10,715,219 points
 
 #%%
-print(nearestw_shortestpath.osm_id.isna().sum())
-print(nearestw_shortestpath.osm_id.notna().sum()) # now all have been assigned an osmid
+nearestw.head() # look for column names
+# dist_to_edge
 #%%
-nearestw_shortestpath.osm_id.nunique()
+print(nearestw.dist_to_edge.min()) # close to 0
+print(nearestw.dist_to_edge.median()) # 0.15m
+print(nearestw.dist_to_edge.max()) # 23,249m --> too far for a mapmatched point 
+# still 23,249m after removing unmatched points and setting geometry to map-matched geometry
+# map-matched points should be witing 0-2m
 
+#Sila: FILTER THE ONES OUT WITH OVER 100M
+
+
+#%% how mny points are over 100m to the spatial join nearest edge?
+large_dist_to_edge = nearestw[nearestw.dist_to_edge>100] # 91,384 out of 10,670,925 --> 0.8566%
+large_dist_to_edge.to_parquet(r"D:\paper2\Data\shortestpath_issues/large_dist_to_edge.parquet")
+# ANSWER: EDGES (AND NODES) D) NOT COVER ALL OF AUCKLAND
+
+#%% look at OD/ cloaked regions - are any outside the coverage of my edges/nodes?
+
+
+
+
+#%% ONLY INTERESTED ON POINT ON SHORTEST PATH - do they have more realistic distances?
+nearestw_shortestpath = nearestw[nearestw['id'].isin(wayids)]
+print(nearestw_shortestpath) #7,863,897 points on edges along the shortest path
+
+#%% export these too
+nearestw_shortestpath.to_parquet(r"D:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched/trajpointsOnShortestPath.parquet", index=False)
+
+#%% look at max distance now
+print(nearestw_shortestpath.dist_to_edge.min()) # close to 0
+print(nearestw_shortestpath.dist_to_edge.median()) # 0.15
+print(nearestw_shortestpath.dist_to_edge.max()) # 9km
+
+nearestw_shortestpath[nearestw_shortestpath.dist_to_edge>100] # 3,383 points
+#%% look at those in qgis, remove them from speed calculations
+nearestw_shortestpath[nearestw_shortestpath.dist_to_edge>100].to_parquet(r"D:\paper2\Data\shortestpath_issues/large_dist_to_edge_shortestpath.parquet")
 
 #%%
-nearestw_shortestpath.to_parquet(r"D:\Paper2_shortestpath_osmways\shortestpath_osmways_output_final\speed/traj_osmid_shortestpath.parquet")
+nearestw_shortestpath = nearestw_shortestpath[nearestw_shortestpath.dist_to_edge<100].copy()
+nearestw_shortestpath.to_parquet(r"D:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched/trajpointsOnShortestPath_u100mDist.parquet", index=False)
 
+#
 
 
 #%% HERE IF IT CRASHES
@@ -577,6 +737,9 @@ clkd_shortestpath.to_parquet(r"D:\Paper2_shortestpath_osmways\shortestpath_osmwa
 clkd_shortestpath = gpd.read_parquet(r"D:\Paper2_shortestpath_osmways\shortestpath_osmways_output_final/shortestpath_osmways_output_final_timestampsFixed.parquet")
 
 
+
+
+
 #%% look at one shortest path
 example_odid = clkd_shortestpath.head(15).odid.unique()
 print(example_odid)
@@ -591,6 +754,8 @@ example_shortestpath.odid.value_counts() # number of segments per odid
 #%% run on all shortest paths
 print(clkd_shortestpath.odid.nunique())
 example_shortestpath = clkd_shortestpath.copy() # 30,058 shortest paths to process
+
+
 #%% FILL GAPS IN TRAJECTORIES (introduced by cloaking)
 # (1) add points on shortest path - distance based on speed
 # add synthetic points based on shortest path geometry and speed info
