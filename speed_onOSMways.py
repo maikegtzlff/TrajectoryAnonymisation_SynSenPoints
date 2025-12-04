@@ -277,72 +277,74 @@ nearestw_shortestpath[nearestw_shortestpath.dist_to_edge>100].to_parquet(r"D:\pa
 nearestw_shortestpath = nearestw_shortestpath[nearestw_shortestpath.dist_to_edge<100].copy()
 nearestw_shortestpath.to_parquet(r"D:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched/trajpointsOnShortestPath_u100mDist.parquet", index=False)
 
-#
+
 
 
 #%% HERE IF IT CRASHES
-
 #%%
 import geopandas as gpd
-nearestw_shortestpath = gpd.read_parquet(r"D:\Paper2_shortestpath_osmways\shortestpath_osmways_output_final\speed/traj_osmid_shortestpath.parquet")
+nearestw_shortestpath = gpd.read_parquet(r"D:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched/trajpointsOnShortestPath_u100mDist.parquet")
 nearestw_shortestpath.head() # not cloaked yet, includes sensitive/unmachted points
 
 #%% look at geometry and is_matched, is there a 'final" column?
 nearestw_shortestpath.columns
 # final_is_matched
+# GEOM IS OUR map-matched COLUMN
 #%%
-nearestw_shortestpath.dtypes # final_is_matched is bool
+nearestw_shortestpath[['final_is_matched', 'geom']]
+#%%
+nearestw_shortestpath.geometry
+#%%
+nearestw_shortestpath['final_is_matched'].unique() # all True
+
+#%% 
+
 #%% can caclualte speed per osmid based on this
 # exclude unmatched points?
 # include sensitive points!
-print(len(nearestw_shortestpath)) #5,053,616
-nearestw_shortestpath = nearestw_shortestpath[nearestw_shortestpath["final_is_matched"]==True] # len 4064523 
-# doesn't align with my notes, but is what we are working with now
-print(len(nearestw_shortestpath)) # 4,064,523 when set to final_is_matched
+len(nearestw_shortestpath) # 7,860,514 points used for speed lookup
+
+#%% we only want to simulate speeds over 5km/h --> movement not stops
+# do not want speeds over 150mkh either, likely a miscalculation
 
 #%% look at match geometry
-nearestw_shortestpath.match_geometry.isna().any() #np.False_, good
-
-#%% 
-nearestw_shortestpath.crs #2193
-
-#%%
-nearestw_shortestpath.geometry # this is not the match geometry, change to match geometry!
-
-#%%
-from shapely import wkb
-nearestw_shortestpath["match_geometry"] = nearestw_shortestpath["match_geometry"].apply(wkb.loads)
-nearestw_shortestpath = nearestw_shortestpath.set_geometry("match_geometry")
-print(nearestw_shortestpath.crs)
-nearestw_shortestpath.geometry
-
-
-
+print(nearestw_shortestpath.geom.isna().any()) #np.False_, good
+print(nearestw_shortestpath.crs) #2193
+nearestw_shortestpath.geometry # this is match geometry
 
 #%%
 # must sort by timestamp
-nearestw_shortestpath = nearestw_shortestpath.sort_values(by=["tid", "datetime_loc_tz"])
+#nearestw_shortestpath = nearestw_shortestpath.sort_values(by=["tid", "datetime_loc_tz"])
 # only keep relevant columns to save ram
-nearestw_shortestpath = nearestw_shortestpath[['uid', 'tid', 'point_id', 'cloaking', 'datetime_loc_tz', 'match_geometry', 'osm_id' ]]
-nearestw_shortestpath.dtypes
+#nearestw_shortestpath = nearestw_shortestpath[['uid', 'tid', 'point_id', 'cloaking', 'datetime_loc_tz', 'geom', 'id' ]]
+# nearestw_shortestpath.dtypes
 
 #%%
-nearestw_shortestpath = nearestw_shortestpath.rename(columns={'match_geometry': 'geometry'})
-nearestw_shortestpath = nearestw_shortestpath.set_geometry('geometry')
+# change geometry column name
+nearestw_shortestpath = nearestw_shortestpath.rename(columns={"geometry": "raw_geometry"})
+nearestw_shortestpath = nearestw_shortestpath.rename(columns={"geom": "geometry"})
+nearestw_shortestpath = nearestw_shortestpath.set_geometry("geometry")
+nearestw_shortestpath.crs = 2193
+
+# must check geometry again
 print(nearestw_shortestpath.crs)
 nearestw_shortestpath.geometry
 
-#%% must set crs
-nearestw_shortestpath.set_crs(4326, inplace=True)
-#%%
-nearestw_shortestpath.to_crs(2193, inplace=True)
-print(nearestw_shortestpath.crs)
 
 #%% tids are not meaningful anymore, as they only store trajectory points on shortest path
 # create a tid specifically for speed calculation, calculate speed per osmid
-nearestw_shortestpath['tid_osmid'] = nearestw_shortestpath['tid'] + '_' + nearestw_shortestpath['osm_id'].astype('str')
-print(nearestw_shortestpath['tid_osmid'].nunique()) # 1,040,475
+nearestw_shortestpath['tid_osmid'] = nearestw_shortestpath['tid'] + '_edge_' + nearestw_shortestpath['id'].astype('str')
+print(nearestw_shortestpath['tid_osmid'].nunique()) # 1,879,528
 nearestw_shortestpath.head()
+
+# expecting  1,879,528 files to be created, but some won't when the tid only has one trajecory point
+# maybe it does make more sense to calculate speed over multiple edges?
+# would also mean less processing load 
+# and more speed data, as the chances of one normal tid having only one point are low
+# only 18652 files to be processed
+# much fatser, only 12  min
+
+# this also keeps track of the cloaking column
 
 #%% calculate speed per trajetory to save RAM
 import geopandas as gpd, gc, os
@@ -355,10 +357,9 @@ from movingpandas.trajectory import TimeZoneWarning
 warnings.filterwarnings("ignore", category=TimeZoneWarning)
 
 
-out_dir = "D:\Paper2_shortestpath_osmways\shortestpath_osmways_output_final\speed_tid_osmid"
-os.makedirs(out_dir, exist_ok=True)
+out_dir = r"E:\paper2\Data\shortestpath_output/speedOnTid_columns"
 
-for tid, sub in tqdm(nearestw_shortestpath.groupby("tid_osmid"), total=nearestw_shortestpath["tid_osmid"].nunique()):
+for tid, sub in tqdm(nearestw_shortestpath.groupby("tid"), total=nearestw_shortestpath["tid"].nunique()):
     try:
         if len(sub) < 2: continue
         traj = Trajectory(sub, traj_id=tid, t="datetime_loc_tz")
@@ -374,6 +375,15 @@ for tid, sub in tqdm(nearestw_shortestpath.groupby("tid_osmid"), total=nearestw_
 # how does map-matching affect speed calculation?
 # 12% at 4:45pm
 
+# started 3pm #rd Dec
+# Skip 20191228_0d105d8c884c653542c76c25aee0bcf4dd040e7e_edge_52091590: single positional indexer is out-of-bounds
+
+# crashed VM over night after changing ouput drive to one that is not full
+# startet at 21:05, last file written at 21:38 on 3rd dec
+# but VM time is off, says its 20:16 on Dec 3rd when its 9:16am on Dec 4th
+
+# 12 mins based on tid and reduced columns
+# 
 
 #%% load speed data
 import geopandas as gpd
@@ -382,6 +392,7 @@ from glob import glob
 import os
 from tqdm import tqdm
 
+out_dir = r"E:\paper2\Data\shortestpath_output/speedOnTid_columns"
 
 # Find all parquet files
 parquet_files = glob(os.path.join(out_dir, "*.parquet"))
@@ -405,23 +416,37 @@ print(nearestw_shortestpath_speed.head())
 # reading files takes quite some time, store them all as one once loaded....
 # 69% after 2 hours 20 minutes
 
+# 4thd Dec: much quicker (14 mins)
+
 #%% export as one to save loading time
-nearestw_shortestpath_speed.to_parquet(r"D:\Paper2_shortestpath_osmways\shortestpath_osmways_output_final\speed/traj_osmid_shortestpath_speed.parquet")
+nearestw_shortestpath_speed.to_parquet(r"E:\paper2\Data\shortestpath_output/traj_osmid_shortestpath_speed_allColumns4Dec.parquet")
 
 #%% 
 nearestw_shortestpath_speed = gpd.read_parquet(r"D:\Paper2_shortestpath_osmways\shortestpath_osmways_output_final\speed/traj_osmid_shortestpath_speed.parquet")
 
 #%% aggregate speed stats by osmid: min, max, mean, median, std
 # this is the speed lookup table to base the speed of synthetic trajectories on
+pd.set_option("display.max_columns", None)
 nearestw_shortestpath_speed.head() # speed on all shortest path segments
 
-#%% missing datetime column, join to get datetime back
-# get timestamp info from point_id column
-nearestw_shortestpath_speed["timestamp_unix"] = nearestw_shortestpath_speed["point_id"].str.split("_").str[-1].astype(int)
-nearestw_shortestpath_speed["datetime"] = pd.to_datetime(nearestw_shortestpath_speed["timestamp_unix"], unit='s', utc=True)
-nearestw_shortestpath_speed["datetime_akl"] = nearestw_shortestpath_speed["datetime"].dt.tz_convert("Pacific/Auckland")
+#%%
+print(nearestw_shortestpath_speed.columns)
+# tid
+# id for edge id
+# maxspeed for speed limit on edge
+# speed for trajectory speed of point
+# thee is a datetime column for Auckland timezone 
+# there is an hour column
 
-nearestw_shortestpath_speed.head()
+# last and firt point before a sensititbe locations are labeled
+print(nearestw_shortestpath_speed.gap_label.unique())
+# last is origin, first is destination
+#gap_label_working
+print(nearestw_shortestpath_speed.gap_label_working.unique()) # all either True or None
+
+# no odid though
+# how did I construct the odid?
+
 
 
 #%% look at median speed across shortest paths
@@ -442,6 +467,10 @@ print(f"Zero speed: {zero_speed:,} ({zero_speed / total:.2%})")
 print(f"Near zero (<0.1 m/s): {near_zero_speed:,} ({near_zero_speed / total:.2%})")
 print(f"Over 5 km/h: {over_5kmh:,} ({over_5kmh / total:.2%})")
 
+#%% between 5 and 150km/h
+between_5_150 = nearestw_shortestpath_speed[(nearestw_shortestpath_speed['speed'] >= 5/3.6) & (nearestw_shortestpath_speed['speed'] <= 150/3.6)].shape[0]
+print(f"Between 5 and 150: {between_5_150:,} ({between_5_150 / total:.2%})")
+
 
 #%% look at median speed across shortest paths, ignoring 0 speeds
 import pandas as pd
@@ -460,19 +489,17 @@ stats_over5 = nearestw_shortestpath_speed.loc[nearestw_shortestpath_speed["speed
 # (4) speeds between 5 and 150 km/h
 stats_between = nearestw_shortestpath_speed.loc[(nearestw_shortestpath_speed["speed_kmh"] > 5) & (nearestw_shortestpath_speed["speed_kmh"] <= 150), "speed_kmh"].agg(["median", "mean", "min", "max", "std"])
 
+table = pd.DataFrame({
+    "all_points": stats_all,
+    "nonzero": stats_nonzero,
+    "over_5": stats_over5,
+    "between_5_150": stats_between
+})
 
-# combine into one table
-counts = pd.Series({
-    "All speeds": len(nearestw_shortestpath_speed),
-    "Non-zero": (nearestw_shortestpath_speed["speed"] > 0).sum(),
-    ">5 km/h": (nearestw_shortestpath_speed["speed_kmh"] > 5).sum(),
-    "5–150 km/h": ((nearestw_shortestpath_speed["speed_kmh"] > 5) & (nearestw_shortestpath_speed["speed_kmh"] <= 150)).sum()
-}, name="count")
+print(table)
 
-summary = pd.concat([summary, counts.to_frame().T]).round(2)
-print(summary)
 #%%
-nearestw_shortestpath_speed.to_parquet(r"D:\Paper2_shortestpath_osmways\shortestpath_osmways_output_final\speed/traj_osmid_shortestpath_speed_kmh.parquet")
+nearestw_shortestpath_speed.to_parquet(r"e:\paper2\Data\shortestpath_output\traj_osmid_shortestpath_speed_allColumns_speedkmh_4Dec.parquet")
 
 #%% only look at speeds between 5 anf 150km/h
 nearestw_shortestpath_speed_5to150kmh = nearestw_shortestpath_speed[(nearestw_shortestpath_speed["speed_kmh"] >= 5) & (nearestw_shortestpath_speed["speed_kmh"] <= 150)]
@@ -480,7 +507,7 @@ nearestw_shortestpath_speed_5to150kmh = nearestw_shortestpath_speed_5to150kmh.re
 nearestw_shortestpath_speed_5to150kmh.head()
 #%%
 print(len(nearestw_shortestpath_speed_5to150kmh))
-nearestw_shortestpath_speed_5to150kmh.to_parquet(r"D:\Paper2_shortestpath_osmways\shortestpath_osmways_output_final\speed/traj_osmid_shortestpath_speed_kmh_5to150kmh.parquet")
+nearestw_shortestpath_speed_5to150kmh.to_parquet(r"e:\paper2\Data\shortestpath_output\traj_osmid_shortestpath_speed_allColumns_speedkmh_5to150kmh_4Dec.parquet")
 
 #%%
 import geopandas as gpd
@@ -501,14 +528,14 @@ def get_season(dt):
         return "spring"
 
 
-nearestw_shortestpath_speed_5to150kmh["season"] = nearestw_shortestpath_speed_5to150kmh["datetime_akl"].apply(get_season)
+nearestw_shortestpath_speed_5to150kmh["season"] = nearestw_shortestpath_speed_5to150kmh["datetime"].apply(get_season)
 nearestw_shortestpath_speed_5to150kmh.head()
 
 
 #%% add time of day
 import pandas as pd
 
-nearestw_shortestpath_speed_5to150kmh['hour'] = nearestw_shortestpath_speed_5to150kmh['datetime_akl'].dt.hour
+#nearestw_shortestpath_speed_5to150kmh['hour'] = nearestw_shortestpath_speed_5to150kmh['datetime'].dt.hour
 
 bins = [0, 7, 9, 12, 13, 16, 18, 20, 21, 24]
 labels = [
@@ -533,12 +560,17 @@ nearestw_shortestpath_speed_5to150kmh['hour_of_day'] = pd.cut(
 
 nearestw_shortestpath_speed_5to150kmh.head()
 
+#%%
+nearestw_shortestpath_speed_5to150kmh.to_parquet(r"e:\paper2\Data\shortestpath_output\traj_osmid_shortestpath_speed_allColumns_speedkmh_5to150kmh_4Dec.parquet")
 
-#%% ** get speed stats
+
+
+
+#%% ** get speed stats in meters per second
 import pandas as pd
 # Group by season, user, and OSM ID
 # by user
-grouped_u = nearestw_shortestpath_speed_5to150kmh.groupby(["uid", "season", "osm_id", "hour_of_day"])["speed"]
+grouped_u = nearestw_shortestpath_speed_5to150kmh.groupby(["uid", "season", "id", "hour_of_day"])["speed"]
 # Aggregate statistics
 speed_stats_u = grouped_u.agg(["min", "median", "mean", "max", "std", "count"]).reset_index()
 speed_stats_u = speed_stats_u.round(2)
@@ -556,7 +588,7 @@ print(speed_stats_u['u_count'].median())
 print(speed_stats_u.head())
 
 #%% all users
-grouped = nearestw_shortestpath_speed_5to150kmh.groupby(["season", "osm_id", "hour_of_day"])["speed"]
+grouped = nearestw_shortestpath_speed_5to150kmh.groupby(["season", "id", "hour_of_day"])["speed"]
 # Aggregate statistics
 speed_stats = grouped.agg(["min", "median", "mean", "max", "std", "count"]).reset_index()
 speed_stats = speed_stats.round(2)
@@ -572,7 +604,7 @@ speed_stats = speed_stats.rename(columns={
 print(speed_stats['count'].median())
 print(speed_stats.head())
 #%% all users, not taking season into account
-grouped = nearestw_shortestpath_speed_5to150kmh.groupby(["osm_id", "hour_of_day"])["speed"]
+grouped = nearestw_shortestpath_speed_5to150kmh.groupby(["id", "hour_of_day"])["speed"]
 speed_stats_ns = grouped.agg(["min", "median", "mean", "max", "std", "count"]).reset_index()
 speed_stats_ns = speed_stats_ns.round(2)
 
@@ -592,24 +624,10 @@ print(speed_stats_ns.head())
 #%% ignore 0 counts
 median_count = speed_stats.loc[speed_stats['count'] > 0, 'count'].median()
 median_count_u = speed_stats_u.loc[speed_stats_u['u_count'] > 0, 'u_count'].median()
-print(median_count) # 4
-print(median_count_u) # 3
+print(median_count) # 3
+print(median_count_u) # 1
 
 
-
-#%% are all osmids covered this way
-clkd_shortestpath = gpd.read_parquet(r"D:\Paper2_shortestpath_osmways\shortestpath_osmways_output_final/shortestpath_osmways_output_final.parquet")
-# get osm way id covered by shortest path
-wayids = clkd_shortestpath.id.unique()
-
-speed_stats["osm_id"].isin(wayids).all() # true, all osmid have at least one speed record - but for each season and hour combination?
-# nope
-
-#%% how about when not looking at the season?
-
-
-#%% * traffic statistics, 
-#%% * speed limits- from shortest path
 
 
 
@@ -621,7 +639,7 @@ speed_stats["osm_id"].isin(wayids).all() # true, all osmid have at least one spe
 print(speed_stats_u.columns)
 print(speed_stats.columns)
 
-speed_stats_h_s = speed_stats_u.merge(speed_stats, on= ['season', 'osm_id', 'hour_of_day'])
+speed_stats_h_s = speed_stats_u.merge(speed_stats, on= ['season', 'id', 'hour_of_day'])
 speed_stats_h_s.head()
 
 #%% if there is no data for that hour and season, look at that ohur and all seasons,
@@ -642,9 +660,30 @@ speed_stats_h_s = speed_stats_h_s.merge(speed_stats_ns, on= ['osm_id', 'hour_of_
 speed_stats_h_s.head()
 
 #%%
+speed_stats_h_s.to_parquet(r"E:\paper2\Data\shortestpath_output/speed_stats_uberusers_hourly_seasons.parquet")
 
 
+#%% look at speed stats
+speed_stats_h_s.head()
 
+#%%
+speed_stats_h_s.season.unique() # no stats on all seasons
+
+#%% FRIDAY 5th Dec
+#%% are all osmids covered this way
+# IS THIS THE UPDATED FILE? DO NOT THINK SO, ITS OLD CODE. ONLY THE SAME IF OLD FILE WAS OVERWRITTEN
+clkd_shortestpath = gpd.read_parquet(r"D:\Paper2_shortestpath_osmways\shortestpath_osmways_output_final/shortestpath_osmways_output_final.parquet")
+# get osm way id covered by shortest path
+wayids = clkd_shortestpath.id.unique()
+
+speed_stats["osm_id"].isin(wayids).all() # true, all osmid have at least one speed record - but for each season and hour combination?
+# nope
+
+#%% how about when not looking at the season?
+
+
+#%% * traffic statistics, 
+#%% * speed limits- from shortest path
 
 
 
