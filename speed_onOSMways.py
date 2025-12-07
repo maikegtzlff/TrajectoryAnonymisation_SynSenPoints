@@ -564,12 +564,80 @@ nearestw_shortestpath_speed_5to150kmh.head()
 nearestw_shortestpath_speed_5to150kmh.to_parquet(r"e:\paper2\Data\shortestpath_output\traj_osmid_shortestpath_speed_allColumns_speedkmh_5to150kmh_4Dec.parquet")
 
 
+#%%
+nearestw_shortestpath_speed_5to150kmh = pd.read_parquet(r"e:\paper2\Data\shortestpath_output\traj_osmid_shortestpath_speed_allColumns_speedkmh_5to150kmh_4Dec.parquet")
+nearestw_shortestpath_speed_5to150kmh.head()
+
+
+
 
 
 #%% ** get speed stats in meters per second
-import pandas as pd
+#%% (1) least detailed 
+# start with the most generic stats aggegration, this will be the baseline - aka we have data for these edges if looking at the most generic version of our trajectory speeds
+# all users, not taking season OR TIME into account
+grouped = nearestw_shortestpath_speed_5to150kmh.groupby(["id"])["speed"]
+speed_stats_ns_nh = grouped.agg(["min", "median", "mean", "max", "std", "count"]).reset_index()
+speed_stats_ns_nh = speed_stats_ns_nh.round(2)
+
+speed_stats_ns_nh = speed_stats_ns_nh.rename(columns={
+    "min": "ns_nh_min_speed_ms",
+    "median": "ns_nh_median_speed_ms",
+    "mean": "ns_nh_mean_speed_ms",
+    "max": "ns_nh_max_speed_ms",
+    "std": "ns_nh_std_speed_ms", 
+    "count": "count_nseason_nhour"
+})
+
+print(speed_stats_ns_nh['count_nseason_nhour'].median()) # on average, 53 speed observations per road segment contributing to the median speed calculation
+print(speed_stats_ns_nh.head())
+
+#%% add a season and time column
+speed_stats_ns_nh['hour_of_day'] = "all" 
+speed_stats_ns_nh['season'] = "all"
+speed_stats_ns_nh.head()
+
+#%% (2) 
+# all users, not taking seaons into account but looking at time
+grouped = nearestw_shortestpath_speed_5to150kmh.groupby(["id", "hour_of_day"])["speed"]
+speed_stats_ns = grouped.agg(["min", "median", "mean", "max", "std", "count"]).reset_index()
+speed_stats_ns = speed_stats_ns.round(2)
+
+speed_stats_ns = speed_stats_ns.rename(columns={
+    "min": "ns_min_speed_ms",
+    "median": "ns_median_speed_ms",
+    "mean": "ns_mean_speed_ms",
+    "max": "ns_max_speed_ms",
+    "std": "ns_std_speed_ms"
+})
+
+print(speed_stats_ns['count'].median())
+
+speed_stats_ns['season'] = "all"
+speed_stats_ns.head()
+
+
+#%% (3)
+#  all users, by season AND hour of day
+grouped = nearestw_shortestpath_speed_5to150kmh.groupby(["season", "id", "hour_of_day"])["speed"]
+# Aggregate statistics
+speed_stats = grouped.agg(["min", "median", "mean", "max", "std", "count"]).reset_index()
+speed_stats = speed_stats.round(2)
+
+speed_stats = speed_stats.rename(columns={
+    "min": "min_speed_ms",
+    "median": "median_speed_ms",
+    "mean": "mean_speed_ms",
+    "max": "max_speed_ms",
+    "std": "std_speed_ms"
+})
+
+print(speed_stats['count'].median())
+print(speed_stats.head())
+
+
+#%% (4) most detailed
 # Group by season, user, and OSM ID
-# by user
 grouped_u = nearestw_shortestpath_speed_5to150kmh.groupby(["uid", "season", "id", "hour_of_day"])["speed"]
 # Aggregate statistics
 speed_stats_u = grouped_u.agg(["min", "median", "mean", "max", "std", "count"]).reset_index()
@@ -587,63 +655,157 @@ speed_stats_u = speed_stats_u.rename(columns={
 print(speed_stats_u['u_count'].median())
 print(speed_stats_u.head())
 
-#%% all users
-grouped = nearestw_shortestpath_speed_5to150kmh.groupby(["season", "id", "hour_of_day"])["speed"]
-# Aggregate statistics
-speed_stats = grouped.agg(["min", "median", "mean", "max", "std", "count"]).reset_index()
-speed_stats = speed_stats.round(2)
-
-speed_stats = speed_stats.rename(columns={
-    "min": "min_speed_ms",
-    "median": "median_speed_ms",
-    "mean": "mean_speed_ms",
-    "max": "max_speed_ms",
-    "std": "std_speed_ms"
-})
-
-print(speed_stats['count'].median())
-print(speed_stats.head())
-#%% all users, not taking season into account
-grouped = nearestw_shortestpath_speed_5to150kmh.groupby(["id", "hour_of_day"])["speed"]
-speed_stats_ns = grouped.agg(["min", "median", "mean", "max", "std", "count"]).reset_index()
-speed_stats_ns = speed_stats_ns.round(2)
-
-speed_stats_ns = speed_stats_ns.rename(columns={
-    "min": "ns_min_speed_ms",
-    "median": "ns_median_speed_ms",
-    "mean": "ns_mean_speed_ms",
-    "max": "ns_max_speed_ms",
-    "std": "ns_std_speed_ms"
-})
-
-print(speed_stats_ns['count'].median())
-print(speed_stats_ns.head())
 
 
 
-#%% ignore 0 counts
+#%% look at counts, ignoring 0 counts
+# my four dfs
+# speed_stats_ns_nh
+# speed_stats_ns
+# speed_stats
+# speed_stats_u
+
+median_count_speed_stats_ns_nh = speed_stats_ns_nh.loc[speed_stats_ns_nh['count_nseason_nhour'] > 0, 'count_nseason_nhour'].median()
+median_count_speed_stats_ns = speed_stats_ns.loc[speed_stats_ns['count'] > 0, 'count'].median()
+
 median_count = speed_stats.loc[speed_stats['count'] > 0, 'count'].median()
 median_count_u = speed_stats_u.loc[speed_stats_u['u_count'] > 0, 'u_count'].median()
-print(median_count) # 3
-print(median_count_u) # 1
 
 
-
+print('median counts')
+print('by user, season and hour', median_count_u) # 1
+print('all users, by season and hour', median_count) # 3
+print('all users, by hour not season', median_count_speed_stats_ns) # 3
+print('all users, not by season or hour', median_count_speed_stats_ns_nh) # 3
+#%% must rename one of the count columns
+speed_stats_ns.rename(columns={'count': 'count_nseasons'}, inplace=True)
+speed_stats.rename(columns={'count': 'count_seasons'}, inplace=True)
 
 
 #%% GENERATING SYNTHETIC TRAJECTORIES
+# osm speed limit info is the baseline for all speeds in the speed lookup
+import geopandas as gpd
+ways_geom_speed = gpd.read_parquet(r"D:\paper2\Data\shortestpath_output/edgesdissolved_shortestpath_geom.parquet") # disolved edges along the shortest path
+ways_geom_speed.head() #length is the correct segment length, u and v are also the ones from the first and last edge when disolving
+
+
+#%% ADD median speeds to speedlimits
+print(len(ways_geom_speed)) # 23,700
+print(ways_geom_speed.id.nunique()) #23,700
+print('what is the proportion of no data for maxspeed?', ways_geom_speed["maxspeed"].isna().mean() * 100)
+print(ways_geom_speed.columns)
+
 # have median speed per user and for all users in the same table
-# (1) speed by the hour
-# (1a) speed_stats_u
-# (1b) speed_stats
-print(speed_stats_u.columns)
-print(speed_stats.columns)
+# start merge based on least granular df, most detailed goes last
+# (1) speed_stats_ns_nh
+# (2) speed_stats_ns
+# (3) speed_stats
+# (4) speed_stats_u
 
-speed_stats_h_s = speed_stats_u.merge(speed_stats, on= ['season', 'id', 'hour_of_day'])
-speed_stats_h_s.head()
+print(len(speed_stats_ns_nh)) # 22,508 length of df
+print(speed_stats_ns_nh.id.nunique()) # 22,508 unique road segments --> one row per segment
+# these are the shortest path segments we have trajectory data for
+print(speed_stats_ns_nh.columns)
 
-#%% if there is no data for that hour and season, look at that ohur and all seasons,
-# otherwise look at maxpseed_ms
+# both have the id column, but there is more id's in ways_geom_speed than in speed_stats_ns_nh --> we do not have speeds for all edges needed for shortest path
+
+#%% merge based on id, keep all data
+maxspeed_speed_stats_ns_nh = ways_geom_speed.merge(speed_stats_ns_nh, on= 'id', how='outer')
+print(len(maxspeed_speed_stats_ns_nh))  # 23,700, same as the bigger input ways_geom_speed
+maxspeed_speed_stats_ns_nh.head()
+
+#%% for all of these, add  hour of the day
+# want one row of data, i.e., looking up one row and just jumpling along the columns until the final speed is found. Same row
+# i.e., looking up speed by
+# uid, season and time of day for shortest path, then go through the columns in order of hierachy 
+
+
+# so join the df to the most detailed trajectory one. might be 
+# not sure if the hour_of_day and season columns for "all" can remain...
+maxspeed_speed_stats_ns_nh.rename(columns={'hour_of_day': 'hour_of_day_nh', 'season':'nseason'}, inplace=True)
+maxspeed_speed_stats_ns_nh.head()
+
+
+
+
+#%% add rest of trajectory speed stats
+# (2) speed_stats_ns
+#speed_stats_ns.head() # must rename season column
+speed_stats_ns.rename(columns={'season':'nseason'}, inplace=True)
+speed_stats_ns.head() 
+# (3) speed_stats
+# (4) speed_stats_u
+
+#%%
+#%% merge to previous df
+maxspeed_speed_stats_ns_h = maxspeed_speed_stats_ns_nh.merge(speed_stats_ns, on= ['id', 'nseason'], how='outer')
+print(len(maxspeed_speed_stats_ns_nh)) # 23.700 all edges once
+print(len(maxspeed_speed_stats_ns_h)) # 203,764 because we have added teh hours_of_day breakdown
+print(maxspeed_speed_stats_ns_h['id'].nunique()) # 23,700
+#%%
+pd.set_option("display.max_columns", None)
+maxspeed_speed_stats_ns_h.head()
+
+#%%
+# (3) speed_stats
+print(maxspeed_speed_stats_ns_h.columns.intersection(speed_stats.columns))
+# must merge based on 'id', 'hour_of_day'
+#%% count should not be in common, rename both
+#print(maxspeed_speed_stats_ns_h.columns) 
+# count_nseason_nhour
+# count
+maxspeed_speed_stats_ns_h.rename(columns={'count_nseason_nhour':'count_NSeason_NHour'}, inplace=True)
+maxspeed_speed_stats_ns_h.rename(columns={'count':'count_nSeason_hour'}, inplace=True)
+speed_stats.rename(columns={'count':'count_season_hour'}, inplace=True)
+print(maxspeed_speed_stats_ns_h.columns.intersection(speed_stats.columns))
+
+#%%
+common_cols =list(maxspeed_speed_stats_ns_h.columns.intersection(speed_stats.columns))
+
+maxspeed_speed_stats_seasons_h = maxspeed_speed_stats_ns_h.merge(speed_stats, on= common_cols, how='outer')
+print(len(maxspeed_speed_stats_ns_nh)) # 23.700 all edges once
+print(len(maxspeed_speed_stats_seasons_h)) # 811,480 (up from 203,764) because we have added the seasonal breakdown on top of the hours_of_day breakdown
+print(maxspeed_speed_stats_seasons_h['id'].nunique()) # 23,700
+maxspeed_speed_stats_seasons_h.head() 
+
+
+#%% add speed by individuals
+# (4) speed_stats_u
+print(maxspeed_speed_stats_seasons_h.columns.intersection(speed_stats_u.columns))
+#%%
+maxspeed_speed_stats_seasons_h.to_parquet(r'E:\paper2\Data\shortestpath_output\speed_lookup/maxspeed_speed_stats_ns_h.parquet')
+speed_stats_u.to_parquet(r'E:\paper2\Data\shortestpath_output\speed_lookup/speed_stats_u.parquet')
+
+#%%
+#%%
+import pandas as pd
+maxspeed_speed_stats_seasons_h = pd.read_parquet(r'E:\paper2\Data\shortestpath_output\speed_lookup/maxspeed_speed_stats_ns_h.parquet')
+speed_stats_u = pd.read_parquet(r'E:\paper2\Data\shortestpath_output\speed_lookup/speed_stats_u.parquet')
+
+
+#%% breaks the ram
+# speed_stats_u is 78,597,936 long
+common_cols =list(maxspeed_speed_stats_seasons_h.columns.intersection(speed_stats_u.columns))
+
+
+maxspeed_speed_stats_seasons_h_u = maxspeed_speed_stats_seasons_h.merge(speed_stats_u, on= common_cols, how='outer')
+#print(len(maxspeed_speed_stats_ns_nh)) # 23,700 all edges once
+print(len(maxspeed_speed_stats_seasons_h_u)) # 78,599,128 --> exactly 1,192 more than speed_stats_u - these are the 1,192 edges we do not have trajectory speed data for, but they are in the OSM subset
+print(maxspeed_speed_stats_seasons_h_u['id'].nunique()) # 23,700
+maxspeed_speed_stats_seasons_h_u.head() 
+#%%
+maxspeed_speed_stats_seasons_h_u.to_parquet(r'E:\paper2\Data\shortestpath_output\speed_lookup/maxspeed_speed_stats_seasons_h_u.parquet')
+
+
+
+
+#%% look at TomTom stats first, to see how they can best be integrated
+# should be able to add these later, based on id AND hour_of day
+# which is why the 'all' hour of day and season must go
+
+
+
+
 
 
 
@@ -653,44 +815,44 @@ speed_stats_h_s.head()
 #speed_stats_h_s['median_speed_ms'] = round(speed_stats_h_s['median_speed_kmh'] / 3.6, 2)
 #speed_stats_ns['ns_median_speed_ms'] = round(speed_stats_ns['ns_median_speed_kmh'] / 3.6, 2)
 #%%
-speed_stats_h_s.rename(columns={'count': 'count_seasons'}, inplace=True)
-speed_stats_ns.rename(columns={'count': 'count_nseason'}, inplace=True)
 
-speed_stats_h_s = speed_stats_h_s.merge(speed_stats_ns, on= ['osm_id', 'hour_of_day'])
-speed_stats_h_s.head()
+#%% must look at TomTom data
 
-#%%
-speed_stats_h_s.to_parquet(r"E:\paper2\Data\shortestpath_output/speed_stats_uberusers_hourly_seasons.parquet")
-
-
-#%% look at speed stats
-speed_stats_h_s.head()
-
-#%%
-speed_stats_h_s.season.unique() # no stats on all seasons
-
-#%% FRIDAY 5th Dec
-#%% are all osmids covered this way
-# IS THIS THE UPDATED FILE? DO NOT THINK SO, ITS OLD CODE. ONLY THE SAME IF OLD FILE WAS OVERWRITTEN
-clkd_shortestpath = gpd.read_parquet(r"D:\Paper2_shortestpath_osmways\shortestpath_osmways_output_final/shortestpath_osmways_output_final.parquet")
-# get osm way id covered by shortest path
-wayids = clkd_shortestpath.id.unique()
-
-speed_stats["osm_id"].isin(wayids).all() # true, all osmid have at least one speed record - but for each season and hour combination?
-# nope
-
-#%% how about when not looking at the season?
-
-
-#%% * traffic statistics, 
-#%% * speed limits- from shortest path
+#%% are all osmids covered this way? - would be a good fact to list in the paper
+# would need to go through the hierachy, but only based on 
+# - all users, all seasons, any time of day <-- because only if these are not filled we will look at OMS or TomTom
+# - osm with no max speed
+# - and TomTom
 
 
 
-#%% build synthetic traj based on this speed_stats_h_s, 
-# u_median_speed_kmh as first choice
-# median_speed_kmh as second choice
-# based on hour_of_day and seasons columns
+
+
+#%% load tomTom data
+# must link TomTom to OSM edges first!
+import geopandas as gpd
+
+TTnetwork = gpd.read_file(
+    r"d:\paper2\Data\extraData\jobs_6954152_results_akl.shapefile\network.shp"
+)
+
+TTnetwork.head()
+
+#%% only interested on stats on the edges of the shortest path
+
+#%% build synthetic traj based on this maxspeed_speed_stats_seasons_h_u PLUS TomTom
+# HIERACHRY OF SPEED INFORMATION as follows
+
+# (1) u_median_speed_ms
+# (2) median_speed_ms
+# (3) ns_median_speed_ms
+# (4) ns_nh_median_speed_ms
+# (5) TomTom same hour - but ignore season as no seasonal data --> how to I join TomTom this way? simply on id and on hour_of_day?
+# (6) 'maxspeed'
+
+
+
+
 
 #%% look at the geometry of the shortest path, must be LineString
 clkd_shortestpath.geom_type.value_counts()
