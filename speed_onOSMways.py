@@ -827,7 +827,6 @@ maxspeed_speed_stats_seasons_h_u.to_parquet(r'E:\paper2\Data\shortestpath_output
 
 
 
-
 #%% load tomTom data
 # must link TomTom to OSM edges first!
 import geopandas as gpd
@@ -850,8 +849,114 @@ TTnetwork.head()
 # (5) TomTom same hour - but ignore season as no seasonal data --> how to I join TomTom this way? simply on id and on hour_of_day?
 # (6) 'maxspeed'
 
+#%% final speed column based on median speed availability
+# aim: identify road segments that need substitute speed information, either TomTom or OSM
+import pandas as pd
+maxspeed_speed_stats_seasons_h_u = pd.read_parquet(r'E:\paper2\Data\shortestpath_output\speed_lookup/maxspeed_speed_stats_seasons_h_u.parquet')
+
+#%% fill new column based on non-null values from columns of hierachy
+cols = [
+    "u_median_speed_ms",
+    "median_speed_ms",
+    "ns_median_speed_ms",
+    "ns_nh_median_speed_ms"
+]
+
+# final speed from trajectories
+maxspeed_speed_stats_seasons_h_u["median_speed_traj_final"] = (
+    maxspeed_speed_stats_seasons_h_u[cols].bfill(axis=1).iloc[:, 0]
+)
+
+# source column: which column gave the value
+src = maxspeed_speed_stats_seasons_h_u[cols].notna().idxmax(axis=1)
+
+# rows where all values are NaN → set source to NaN
+all_nan_mask = maxspeed_speed_stats_seasons_h_u[cols].isna().all(axis=1)
+src[all_nan_mask] = pd.NA
+
+maxspeed_speed_stats_seasons_h_u["final_median_speed_source"] = src
 
 
+
+#%%
+maxspeed_speed_stats_seasons_h_u["final_median_speed_source"].value_counts(dropna=False)
+
+
+#%% uses too much ram
+#maxspeed_speed_stats_seasons_h_u.to_parquet(r'E:\paper2\Data\shortestpath_output\speed_lookup/maxspeed_speed_stats_seasons_h_u_source.parquet')
+
+
+
+#%% look at the edges with no speed data from trajectories
+edges_noSpeed = maxspeed_speed_stats_seasons_h_u[maxspeed_speed_stats_seasons_h_u["final_median_speed_source"].isna()]
+print(len(edges_noSpeed))
+print(edges_noSpeed.id.nunique()) # 1192
+
+#%% assign these to the TomTom network to get more counts
+import geopandas as gpd
+from shapely import wkb
+
+# example: convert a bytes column to geometry
+edges_noSpeed["geometry_parsed"] = edges_noSpeed["geometry"].apply(
+    lambda x: wkb.loads(x) if isinstance(x, (bytes, bytearray)) else None
+)
+
+# create GeoDataFrame
+edges_noSpeed = gpd.GeoDataFrame(edges_noSpeed, geometry="geometry_parsed", crs="EPSG:4326")
+
+
+#%%
+#edges_noSpeed.to_parquet(r'E:\paper2\Data\shortestpath_output\speed_lookup/edges_noSpeed.parquet')
+#edges_noSpeed.to_file(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\edges_noSpeed.gpkg", layer="edges_noSpeed", driver="GPKG")
+
+edges_noSpeed.to_file(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\edges_noSpeed.shp")
+
+
+
+#%% open TomTom data
+TomTom_missingedges = gpd.read_file(r'e:\paper2\Data\TomTom_osmid_shortestpathwnospeed.gpkg')
+TomTom_missingedges.head()
+#%% now add data to the TomTom network
+
+
+import geopandas as gpd
+
+# Path to the DBF (usually part of a shapefile)
+dbf_path = r"d:\paper2\Data\extraData\jobs_6954152_results_akl.shapefile\akl_0_7_00-8_00_0.dbf"
+
+# Read the DBF
+TomTom_0708 = gpd.read_file(dbf_path)
+TomTom_0708.columns
+
+#%% the other TomTom data
+"d:\paper2\Data\extraData\jobs_6954152_results_akl.shapefile\akl_0_8_00-9_00_1.dbf"
+"d:\paper2\Data\extraData\jobs_6954152_results_akl.shapefile\akl_0_12_00-13_00_2.dbf"
+"d:\paper2\Data\extraData\jobs_6954152_results_akl.shapefile\akl_0_16_00-17_00_3.dbf"
+"d:\paper2\Data\extraData\jobs_6954152_results_akl.shapefile\akl_0_17_00-18_00_4.dbf"
+"d:\paper2\Data\extraData\jobs_6954152_results_akl.shapefile\akl_0_20_00-21_00_5.dbf"
+#%%
+#Id is the variable used for linking
+#MedSp - The median speed for this time period (kph)
+#Hits - The number of measurements used for calculation
+TomTom_0708[['BS_Id', 'BS_MedSp', 'BS_Hits']]
+
+#%% join this to the 'edges'
+print(len(TomTom_missingedges)) # 86
+print(len(TomTom_0708)) # 65164
+TomTom_missingedges_0708 = TomTom_missingedges.merge(TomTom_0708[['BS_Id', 'BS_MedSp', 'BS_Hits']], left_on = "Id", right_on='BS_Id', how='left')
+print(len(TomTom_missingedges_0708)) # 86
+TomTom_missingedges_0708.head() 
+#%% now we have osm_id and TomTom counts
+print(len(TomTom_missingedges_0708)) # 86 
+print(TomTom_missingedges_0708.Id.nunique()) # 86
+print(TomTom_missingedges_0708.osm_id.nunique()) # 75, more TomTom ids than osm edges --> some edges have wto counts...
+
+TomTom_missingedges_0708[['osm_id','BS_Id', 'BS_MedSp', 'BS_Hits']]
+
+
+#%%
+maxspeed_speed_stats_seasons_h_u.head()
+#%% finalise final speed column, i.e., fill na's with TomTom if possible, otherwise osm speed limit
 
 
 #%% look at the geometry of the shortest path, must be LineString
