@@ -1026,8 +1026,6 @@ print(TomTom_missingedges_medspeed.osm_id.nunique()) # 75, no more duplicate osm
 TomTom_missingedges_medspeed.columns
 
 
-#%%
-maxspeed_speed_stats_seasons_h_u.head()
 #%% finalise final speed column, i.e., fill na's with TomTom if possible, otherwise osm speed limit
 medsp_cols = [c for c in TomTom_missingedges_medspeed.columns if c.endswith('_MedSp')] # all MedSp columns
 TomTom_missingedges_medspeed[medsp_cols] = TomTom_missingedges_medspeed[medsp_cols] / 3.6 # Convert km/h → m/s
@@ -1121,10 +1119,373 @@ TomTom_missingedges_medspeed_long['hour_of_day'] = TomTom_missingedges_medspeed_
 TomTom_missingedges_medspeed_long.head()
 
 
+#%% export TomTom
+TomTom_missingedges_medspeed_long.rename(columns={"osm_id": "id"}, inplace=True)
+TomTom_missingedges_medspeed_long.to_parquet(r'E:\paper2\Data\shortestpath_output\speed_lookup/TomTom_edgesShortestPathNoData_TomTomMedSpeed.parquet')
 
+
+
+#%%
+#################
+#%% running out of ram for merge, must reduce df size
+maxspeed_speed_stats_seasons_h_u.columns
+# could add TomTom before user based speeds, might be less RAM intense
+
+
+
+#%% seepdlookup, does not need geometry or u anc v
+cols_to_drop = ['geometry', 'u', 'v', 'name', 'length', 'ns_nh_min_speed_ms', 'ns_nh_mean_speed_ms', 'ns_nh_max_speed_ms', 'ns_nh_std_speed_ms',
+       'count_NSeason_NHour', 'hour_of_day_nh', 'nseason', 'ns_min_speed_ms', 'ns_mean_speed_ms', 'ns_max_speed_ms', 'ns_std_speed_ms', 
+       'count_nSeason_hour', 'min_speed_ms', 'mean_speed_ms', 'max_speed_ms', 'std_speed_ms', 'count_season_hour', 'u_min_speed_ms',
+       'u_mean_speed_ms', 'u_max_speed_ms', 'u_std_speed_ms', 'u_count']
+
+maxspeed_speed_stats_seasons_h_u = maxspeed_speed_stats_seasons_h_u.drop(columns=cols_to_drop)
+
+#%%
+import gc
+gc.collect()
+
+#%%
+maxspeed_speed_stats_seasons_h_u.head()
+#%%
+maxspeed_speed_stats_seasons_h_u.to_parquet(r'E:\paper2\Data\shortestpath_output\speed_lookup/maxspeed_speed_stats_seasons_h_u_ram_reduced.parquet')
 
 #%% add TomTom data to traj data
+import pandas as pd
+TomTom_missingedges_medspeed_long = pd.read_parquet(r'E:\paper2\Data\shortestpath_output\speed_lookup/TomTom_edgesShortestPathNoData_TomTomMedSpeed.parquet')
+TomTom_missingedges_medspeed_long.head()
 
+#%%
+print(maxspeed_speed_stats_seasons_h_u[['id', 'season', 'hour_of_day']].dtypes) # hour of day is category
+print(TomTom_missingedges_medspeed_long[['id', 'season', 'hour_of_day']].dtypes) # hour of day is object
+
+#%%
+#maxspeed_speed_stats_seasons_h_u['season'] = maxspeed_speed_stats_seasons_h_u['season'].astype('category')
+#TomTom_missingedges_medspeed_long['season'] = TomTom_missingedges_medspeed_long['season'].astype('category')
+#TomTom_missingedges_medspeed_long['hour_of_day'] = TomTom_missingedges_medspeed_long['hour_of_day'].astype('category')
+maxspeed_speed_stats_seasons_h_u['season'] = maxspeed_speed_stats_seasons_h_u['season'].astype('str')
+TomTom_missingedges_medspeed_long['season'] = TomTom_missingedges_medspeed_long['season'].astype('str')
+maxspeed_speed_stats_seasons_h_u['hour_of_day'] = maxspeed_speed_stats_seasons_h_u['hour_of_day'].astype('str')
+TomTom_missingedges_medspeed_long['hour_of_day'] = TomTom_missingedges_medspeed_long['hour_of_day'].astype('str')
+
+print(maxspeed_speed_stats_seasons_h_u[['id', 'season', 'hour_of_day']].dtypes) # hour of day is category
+print(TomTom_missingedges_medspeed_long[['id', 'season', 'hour_of_day']].dtypes) # hour of day is object
+
+# str or category, same merge problem with TomTom speeds being nan after the merge
+
+#%% check the actual values
+print(maxspeed_speed_stats_seasons_h_u['season'].unique())
+print(TomTom_missingedges_medspeed_long['season'].unique())
+
+print(maxspeed_speed_stats_seasons_h_u['hour_of_day'].unique())
+print(TomTom_missingedges_medspeed_long['hour_of_day'].unique())
+
+#%% clean values
+import numpy as np
+
+maxspeed_speed_stats_seasons_h_u['hour_of_day'] = np.where(
+    maxspeed_speed_stats_seasons_h_u['hour_of_day'] == '00nan',
+     np.nan,
+    maxspeed_speed_stats_seasons_h_u['hour_of_day']
+)
+
+
+TomTom_missingedges_medspeed_long['hour_of_day'] = np.where(
+    TomTom_missingedges_medspeed_long['hour_of_day'] == '07 to 09',
+    '7 to 9',
+    TomTom_missingedges_medspeed_long['hour_of_day']
+)
+
+
+print(maxspeed_speed_stats_seasons_h_u['hour_of_day'].unique())
+print(TomTom_missingedges_medspeed_long['hour_of_day'].unique())
+
+#%%
+import gc
+gc.collect()
+
+#%% replace None string
+print(maxspeed_speed_stats_seasons_h_u.season.unique())
+
+maxspeed_speed_stats_seasons_h_u['season'] = np.where(
+    maxspeed_speed_stats_seasons_h_u['season'] == 'None',
+     np.nan,
+    maxspeed_speed_stats_seasons_h_u['season']
+)
+
+maxspeed_speed_stats_seasons_h_u.season.unique()
+#%%
+maxspeed_speed_stats_seasons_h_u.to_parquet(r'E:\paper2\Data\shortestpath_output\speed_lookup/maxspeed_speed_stats_seasons_h_u_ForMerge.parquet')
+TomTom_missingedges_medspeed_long.to_parquet(r'E:\paper2\Data\shortestpath_output\speed_lookup/TomTom_edgesShortestPathNoData_TomTomMedSpeed_ForMerge.parquet')
+#%%
+import pandas as pd
+maxspeed_speed_stats_seasons_h_u = pd.read_parquet(r'E:\paper2\Data\shortestpath_output\speed_lookup/maxspeed_speed_stats_seasons_h_u_ForMerge.parquet')
+TomTom_missingedges_medspeed_long = pd.read_parquet(r'E:\paper2\Data\shortestpath_output\speed_lookup/TomTom_edgesShortestPathNoData_TomTomMedSpeed_ForMerge.parquet')
+
+
+
+#%% manually look for matches
+#TT_osmids = TomTom_missingedges_medspeed_long.id.unique()
+#t_speeds_osmids = maxspeed_speed_stats_seasons_h_u[maxspeed_speed_stats_seasons_h_u['id'].isin(TT_osmids)]
+#t_speeds_osmids
+
+#%% now look at winter
+#t_speeds_osmids.hour_of_day.notna().any()# this is the problem, all hour_of day are na
+# and all the season say none
+#%% look at this in excel, only 75 rows
+t#_speeds_osmids.to_csv(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\debugging\t_speeds_osmids_debug.csv", index=False)
+
+#%%
+#print(len(TomTom_missingedges_medspeed_long)) # 300 records, for
+#TomTom_missingedges_medspeed_long.id.nunique() # for 75 road segments
+
+#%%
+TomTom_missingedges_medspeed_long.to_csv(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\debugging\TomTom_missingedges_medspeed_long_debug.csv", index=False)
+#%%
+#TomTom_missingedges_medspeed_long['id'].value_counts().unique() # all edges have at speed data for all four time periods (its TomTom, was to be expected)
+
+#%% only joining TomTom data for edges with no trajectory data
+# i.e., edges in maxspeed_speed_stats_seasons_h_u that match the osm id in TomTom_missingedges_medspeed_long do not have season or hour of day values
+# i.e., cannot be matched on season or hour of day
+# also have multiple entries per edge, one for each of the available time columns
+
+# would it be easiest to remove these rows from the df and then append the ones from TomTom??
+#speedlookup = maxspeed_speed_stats_seasons_h_u.merge(TomTom_missingedges_medspeed_long, on='id', how='left')
+
+#%% now i have _y for season and hour of the day though.
+# fill the missing _x with the ones from _y and delete _y
+#speedlookup['season_x'] = speedlookup['season_x'].fillna(speedlookup['season_y'])
+#speedlookup['hour_of_day_x'] = speedlookup['hour_of_day_x'].fillna(speedlookup['hour_of_day_y'])
+#speedlookup = speedlookup.rename(columns={'season_x': 'season', 'hour_of_day_x': 'hour_of_day'})
+
+#speedlookup = speedlookup.drop(columns=['season_y', 'hour_of_day_y'])
+
+#%% logical error somewhere
+#%% join based on osm id, season, and hour of day
+#speeds = maxspeed_speed_stats_seasons_h_u.merge(TomTom_missingedges_medspeed_long, on = ['id', 'season', 'hour_of_day'], how= 'left')
+#speeds = maxspeed_speed_stats_seasons_h_u.merge(TomTom_missingedges_medspeed_long, on = ['id', 'hour_of_day'], how= 'left') # ignoring seasons = more options to join, in theory
+#speeds = maxspeed_speed_stats_seasons_h_u.merge(TomTom_missingedges_medspeed_long, on = ['id'], how= 'left') # less strict joining
+
+#speeds.head()
+#%%
+#speeds[speeds['TT_MedSp'].notna()] # all na, meaning no rows matched on the keys
+# not na is only merged based on id, ignoriging season and hour of day
+# missing osm ids are missing
+# have no other info than maxpseed
+# i.e., are nan for season and hour of day, just like for any speed value from the trajectories 
+
+#%% shouldn't fill them all with winter, because how would we look up maxspeed for the ones where we dont have data? i.e., not in winter
+# append would be smooother - keeps the nan ones to fill with maxspeed when no season is given
+# but adds winter and hours of day for available TomTom data
+
+# concat works because we are only adding info on edges that have no other data
+# and want to keep track of the ones that have no data
+speedlookup_v2 = pd.concat([maxspeed_speed_stats_seasons_h_u, TomTom_missingedges_medspeed_long], ignore_index=True)
+
+print(len(maxspeed_speed_stats_seasons_h_u))                        # 78,599,128
+print(len(TomTom_missingedges_medspeed_long))                       # 300
+print(len(speedlookup_v2))                                          # 78,599,428
+print(len(speedlookup_v2)-len(maxspeed_speed_stats_seasons_h_u))    # 300, worked as expected
+
+speedlookup_v2.head()
+
+#%% ran out of ram
+import gc
+gc.collect()
+
+speedlookup_v2.to_parquet(r'E:\paper2\Data\shortestpath_output\speed_lookup/speedlookup.parquet')
+#%%
+import pandas as pd
+speedlookup_v2 = pd.read_parquet(r'E:\paper2\Data\shortestpath_output\speed_lookup/speedlookup.parquet')
+
+
+#%% also fill missing maxpseed
+# does only work for the appended ones, not for the ones that i purposefully left empty for season
+# Coerce errors to NaN (non-numeric strings become NaN)
+speedlookup_v2['maxspeed'] = pd.to_numeric(speedlookup_v2['maxspeed'], errors='coerce')
+
+speedlookup_v2['maxspeed'] = speedlookup_v2['maxspeed'].fillna(speedlookup_v2['TT_SpeedLimit'])
+
+# fill missing maxspeed per id with the maximum value for that id
+speedlookup_v2['maxspeed'] = speedlookup_v2.groupby('id')['maxspeed'].transform(
+    lambda x: x.fillna(x.max())
+)
+
+#%%
+#TT_osmids = TomTom_missingedges_medspeed_long.id.unique()
+TT_osmids = [
+40705822, 82020275, 330316139, 378990833, 378992966, 379038045, 505457826, 
+605685491, 615621294, 615621295, 621322226, 626769586, 626769593, 626988070, 
+628120396, 628342510, 662019542, 662280550, 663454432, 663484559, 664094629, 
+665049601, 665061832, 665092587, 665092592, 665349113, 681808687, 814617493, 
+817739974, 818610361, 856697554, 885468337, 885468338, 885468340, 950225822, 
+951678088, 997016215, 1013412771, 1050981205, 1063124550, 1063124561, 
+1069510323, 1088759950, 1102477053, 1122826622, 1125528432, 1125534274, 
+1125534279, 1125536952, 1126922477, 1126922484, 1162801728, 1174206215, 
+1206332870, 1208210995, 1208210996, 1214711844, 1237730272, 1239010664, 
+1268561748, 1272685663, 1272685668, 1303656372, 1357683410, 1363187362, 
+1367648230, 1370432364, 1370439363, 1370439565, 1370439570, 1370446790, 
+1383244678, 1387272751, 1390688983, 1395095217
+]
+
+t_speeds_osmids = speedlookup_v2[speedlookup_v2['id'].isin(TT_osmids)]
+t_speeds_osmids
+#%%
+t_speeds_osmids.to_csv(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\debugging\t_speeds_osmids_debug2.csv", index=False)
+# all maxspeed are filled
+# have the winter speeds from TomTom, and still the missing ones for the other seasons
+
+#%%
+speedlookup_v2.to_parquet(r'E:\paper2\Data\shortestpath_output\speed_lookup/speedlookup_v2.parquet')
+
+#%%
+speedlookup_v2 = pd.read_parquet(r'E:\paper2\Data\shortestpath_output\speed_lookup/speedlookup_v2.parquet')
+
+
+#%% fill nans in median_speed_traj_final with TomTom if possible, otherwise maxspeed
+#speedlookup_v2[speedlookup_v2['median_speed_traj_final'].isna()].to_csv(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\debugging\speedlookup_v2_nafinal.csv", index=False)
+
+# still a lot of edges that do not have speed data from TomTom? 
+#%%
+print(len(speedlookup_v2[speedlookup_v2['median_speed_traj_final'].isna()])) # 1,492
+speedlookup_v2[speedlookup_v2['median_speed_traj_final'].isna()].id.nunique() # 1,192 # 300 different
+
+#%% maxspeed must be in m/s before filling median_speed_traj_final
+# Convert 'speed_kmh' to 'speed_ms' in m/s, rounded to 1 decimal
+speedlookup_v2['maxspeed'] = (speedlookup_v2['maxspeed'] / 3.6).round(1)
+
+
+#%% fill final speed column
+#speedlookup_v2['median_speed_traj_final'] = speedlookup_v2['median_speed_traj_final'].fillna(speedlookup_v2['TT_MedSp'])
+#speedlookup_v2['median_speed_traj_final'] = speedlookup_v2['median_speed_traj_final'].fillna(speedlookup_v2['maxspeed'])
+
+
+import numpy as np
+
+# Keep track of which rows were originally NaN
+was_na = speedlookup_v2['median_speed_traj_final'].isna()
+
+# Fill median_speed_traj_final step by step
+speedlookup_v2['median_speed_traj_final'] = speedlookup_v2['median_speed_traj_final'].fillna(speedlookup_v2['TT_MedSp'])
+speedlookup_v2['median_speed_traj_final'] = speedlookup_v2['median_speed_traj_final'].fillna(speedlookup_v2['maxspeed'])
+
+# Create the source column, only for rows that were originally NaN
+speedlookup_v2.loc[was_na, 'final_median_speed_source'] = np.select(
+    [
+        speedlookup_v2.loc[was_na, 'TT_MedSp'].notna(),
+        speedlookup_v2.loc[was_na, 'maxspeed'].notna()
+    ],
+    [
+        'TT_MedSp',
+        'maxspeed'
+    ],
+    default=None  # instead of np.nan
+)
+
+
+
+
+
+#%%
+#speedlookup_v2[speedlookup_v2['median_speed_traj_final'].isna()] # still na - the ones that do not have a maxspeed
+#%%
+#speedlookup_v2[speedlookup_v2['median_speed_traj_final'].isna()].maxspeed.notna().any()
+
+
+#%% final check in excel
+s_osmid = ids = [4279302, 4279709, 4290868, 7632348, 7634511, 7635171, 7635892, 7637440, 9779541, 23973449,
+    24447362, 24447366, 24447537, 24457498, 24490907, 24514937, 26154970, 26663328, 26663962, 26663974,
+    27376527, 28240183, 28316780, 28887948, 29916187, 30925256, 31362310, 31363070, 31525295, 32076880,
+    32078225, 32866047, 33104973, 35131707, 35463461, 35803568, 35837871, 37124544, 37446335, 39212523,
+    39375828, 40705822, 40725463, 40805970, 43096418, 44632475, 44632671, 44633407, 44674201, 45098416,
+    47472787, 47472827, 48143968, 48268428, 48268435, 48381182, 48436719, 48488429, 54499692, 61382025,
+    61382036, 61382931, 61386014, 61600940, 62062704, 62064691, 62252542, 67329655, 67329677, 69975452,
+    69975454, 69975460, 70842334, 70845034, 71299328, 72215967, 72526590, 73175913, 74866485, 74879530,
+    75032036, 82020275, 82021861, 84277962, 84277967, 85796776, 86831671, 86978791, 88615906, 89157619,
+    91650333, 91652132, 98115353, 98115354, 98115355, 98935639, 105372419, 105682442, 109496015, 109496016,
+    114502425, 114533396, 115570524, 116424976, 116923463, 117760729, 117903495, 119008644, 120740665,
+    120759816, 120760806, 122207165, 128366990, 135350073, 135726069, 144681254, 145516706, 145526759,
+    145526760, 146433990, 146433992, 146433993, 146433996, 146434041, 146434049, 147395349, 147395350,
+    147395352, 147395356, 147395357, 147603905, 147603912, 147615264, 147842501, 149634603, 150278913,
+    150279312, 151700265, 153473591, 153473606, 153700341, 159428360, 163898145, 163899694, 170798662,
+    177783689, 180074611, 190167474, 190167475, 190167482, 202936096, 202936097, 203679930, 217104458,
+    234868095, 253536889, 253536892, 253536894, 253536895, 253536897, 253763170, 253763172, 253763174,
+    253763176, 261967622, 262333959, 263443330, 263443331, 263608410, 263743697, 264244759, 272713604,
+    272713607, 282602897, 282602898, 282602899, 282602904, 285828663, 291855485, 291855487, 291855488,
+    293815585, 294092053, 294097261, 301620222, 304450772, 306447793, 307368140, 307368143, 307522073,
+    309127907, 310435839, 310435840, 310435843, 311356960, 312527613, 316898543, 319063145, 319368477,
+    321083805, 321093377, 324621495, 324623024, 328326871, 330316139, 330316141, 330884616, 337782216,
+    339310389, 342470389, 342470461, 348839824, 353564206, 353564213, 353564214, 353564295, 353564303,
+    353564338, 356910450, 363290652, 373810406, 373848770, 374246407, 378990833, 378992966, 379038045,
+    394850491, 408850269, 427744994, 429260611, 432529584, 432529585, 448093808, 448093819, 450181301,
+    450181302, 460144536, 460144537, 460275114, 460496829, 461267804, 465570495, 480591495, 494793116,
+    505247356, 505457826, 506988917, 507895908, 520460423, 523420154, 547222281, 549102221, 579053825,
+    579362193, 579629337, 597045909, 597085571, 597506680, 597506682, 597506691, 597508114, 598156957,
+    598156959, 598206502, 598209224, 598211515, 598969036, 598987395, 598987424, 598990379, 599027699,
+    599036006, 599036012, 599067531, 599461082, 600410814, 600878503, 601801007, 601827618, 602213866,
+    602213867, 602213868, 602213875, 602213899, 602242031, 602261741, 602670384, 602670389, 602674516,
+    602674926, 602674931, 602674935, 602674938, 602674943, 602674948, 602674952, 603108193, 603126817,
+    603131827, 603131829, 603131831, 603144022, 603460166, 603460211, 603468304, 604315465, 604316207,
+    604385439, 604385456, 604387183, 604387184, 604408767, 604410290, 604696881, 604698502, 605332539,
+    605343226, 605343276, 605354881, 605367114, 605367116, 605367121, 605384649, 605385206, 605392217,
+    605392218, 605410379, 605410383, 605410422, 605666961, 605685491, 605685521, 605686888, 611794693,
+    613888255, 615621294, 615627964, 615633075, 617288959, 617651221, 619215036, 620726737, 621322226,
+    621522961, 622800408, 623073031, 623576739, 623580294, 623584940, 624134355, 624534624, 624791931,
+    624882631, 625021289, 625155324, 625367486, 625369492, 626467153, 626769586, 626769593, 626970853,
+    626988070, 627205137, 627814202, 627818833, 627818836, 628120396, 628342510, 629192799, 629192800,
+    629348365, 629437874, 630152397, 632248940, 632248949, 632329270, 632329272, 632646955, 633140671,
+    633140673, 633144270, 633144277, 633416972, 634058897, 634058900, 635405179, 635762811, 636036467,
+    636098179, 637579370, 637965897, 639176437, 639345313, 639651337, 639851645, 649815071, 651380493,
+    653239124, 653259894, 655138158, 655152993, 661117596, 661363014, 661665431, 661678135, 661685229,
+    662019542, 662023782, 662280550, 662336655, 662336656, 663091324, 663091327, 663134747, 663208832,
+    663440497, 663443341, 663454432, 663454445, 663484559, 663510610, 663520191, 663680504, 663746775,
+    663746781, 663746788, 663749863, 664094629, 664390500, 664989399, 664999973, 665011314, 665026978,
+    665030731, 665049601, 665049623, 665061832, 665063031, 665092587, 665092592, 665240695, 665248205,
+    665250355, 665252494, 665262568, 665265100, 665265104, 665291539, 665291540, 665321385, 665328493,
+    665341508, 665341511, 665349113, 665501685, 665501687, 666031453, 666031454, 666031455, 666048655,
+    666048657, 666048658, 666079608, 666845221, 667687265, 669689409, 669716330, 670198306, 670684504,
+    671463797, 671779145, 671786287, 671809036, 671823857, 671984197, 672001654, 672001667, 672001673,
+    672001679, 675668816, 676221407, 676247220, 676726845, 681793170, 681795249, 681808687, 682360092,
+    684818421, 684909992, 684909995, 684909996, 684909997, 684909999, 688520137, 688525356, 688545458,
+    688549537, 689021400, 689021401, 689400677, 690068796, 690068798, 690068804, 690068806, 690068818,
+    690071442, 690071444, 690071446, 693662240, 693662241, 700486938, 700486939, 700486940, 700615422,
+    700615426, 700615434, 700615438, 700615440, 700615648, 700616146, 704112457, 705364917, 705617959,
+    709999930, 710853731, 721048298, 722827538, 724435582, 724435583, 725720794, 729295172, 730991749,
+    732506359, 733440600, 733453575, 733453583, 734284619, 737761052, 740629479, 741946732, 742120603,
+    742790538, 744191017, 746034954, 746487019, 747431505, 749703192, 750317362, 753100675, 755605620,
+    755605626, 755605636, 755605640, 760846147, 761120723, 763522026, 764306547, 765314797, 765314798,
+    765314825, 765314826, 765320877, 766799929, 770173480, 777610137, 781164343, 794615950, 798170388,
+    802301640, 810751073, 812399723, 812446373, 813507890, 813515211, 814134120, 814201664, 814582863,
+    814617493, 814848652, 814853142, 814855481, 814920006, 817739974, 818610361, 819024001, 819405116,
+    819996793, 821325944, 821353926, 822070448, 822119381, 822135109, 822373542, 827266678, 830631751,
+    831644640, 831654280, 831767119, 832179355, 832210642, 833430787, 833430792, 833523305, 833686490,
+    833862089, 836222802, 837275645, 840886719, 840886753, 842901212, 842931946, 843498811, 843850512,
+    844874697, 845904549, 846618634, 849128778, 849672689, 853227499, 853517978, 855008290, 856697554,
+    859494559, 864527488, 865280451, 865799671, 867633563, 874932411, 875431312, 881216462, 883754427,
+    885468337, 885468338, 885468340, 885468358, 886342400, 887675802, 888549786, 890541196, 894434039,
+    900619129, 901118530, 903697376, 905643379, 905993699, 907514489, 907996408, 908547660, 909925790,
+    909929753, 910276745, 910635349, 911023677, 911026361, 911422078, 911680485, 912218882, 912963147,
+    913318696, 914964951, 921924483, 923235395, 927593139, 928127972, 929439471, 930040247, 935281727,
+    936163441, 949229484, 949984699, 950225822, 951678088, 951682003, 952559708, 954190272, 956163352,
+    959726286, 965851438, 972973848, 974169209, 975107531, 980471422, 984651141, 991579435, 993404882,
+    994836560, 995883334, 997016214, 997798612, 998699555, 1004609293, 1004614326, 1004614402, 1004856220,
+    1005065680, 1006892177, 1009234715, 1009529801, 1013411076, 1018145609, 1018979948, 1020235916, 1021603485,
+    1023511884, 1023954860, 1025138797, 1029533351, 1033367439, 1034703364, 1038584403, 1039455461, 1040094868,
+    1040439593, 1040667914, 1040698723, 1040963749, 1041821923, 1042804682, 1050163916, 1050229764, 1050981205,
+    1051174850, 1052011842, 1052187065, 1052359043, 1052560368, 1053908639, 1053919102, 1054952877, 1056541183,
+    1058774965, 1061898752, 1062610038, 1063124550, 1063133174]
+
+
+s_speedlookup = speedlookup_v2[speedlookup_v2['id'].isin(s_osmid)]
+s_speedlookup.to_csv(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\debugging\s_speedlookup.csv", index=False)
+#%%
+speedlookup_v2.to_parquet(r'E:\paper2\Data\shortestpath_output\speed_lookup/speedlookup_final.parquet')
+#%%
+speedlookup_v2['final_median_speed_source'].value_counts(dropna=False)
+
+
+#%%
+#################
 
 
 #%% look at the geometry of the shortest path, must be LineString
