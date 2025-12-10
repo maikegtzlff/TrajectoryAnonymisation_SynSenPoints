@@ -914,49 +914,217 @@ edges_noSpeed.to_file(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\edges_noSpe
 
 
 #%% open TomTom data
+import geopandas as gpd
 TomTom_missingedges = gpd.read_file(r'e:\paper2\Data\TomTom_osmid_shortestpathwnospeed.gpkg')
 TomTom_missingedges.head()
 #%% now add data to the TomTom network
+import pandas as pd 
+
+files = [
+    r"d:\paper2\Data\extraData\jobs_6954152_results_akl.shapefile\akl_0_7_00-8_00_0.dbf",
+    r"d:\paper2\Data\extraData\jobs_6954152_results_akl.shapefile\akl_0_8_00-9_00_1.dbf",
+    r"d:\paper2\Data\extraData\jobs_6954152_results_akl.shapefile\akl_0_12_00-13_00_2.dbf",
+    r"d:\paper2\Data\extraData\jobs_6954152_results_akl.shapefile\akl_0_16_00-17_00_3.dbf",
+    r"d:\paper2\Data\extraData\jobs_6954152_results_akl.shapefile\akl_0_17_00-18_00_4.dbf",
+    r"d:\paper2\Data\extraData\jobs_6954152_results_akl.shapefile\akl_0_20_00-21_00_5.dbf",
+]
+
+dfs = [gpd.read_file(f) for f in files]
 
 
-import geopandas as gpd
+#%%
+TomTom_all = dfs[0]
 
-# Path to the DBF (usually part of a shapefile)
-dbf_path = r"d:\paper2\Data\extraData\jobs_6954152_results_akl.shapefile\akl_0_7_00-8_00_0.dbf"
+for df in dfs[1:]:
+    id_col = [c for c in df.columns if c.endswith("_Id")][0]
+    TomTom_all = TomTom_all.merge(df, left_on=TomTom_all.columns[0], right_on=id_col, how='outer')
+    
+    # drop redundant Id column after merge
+    if id_col != TomTom_all.columns[0]:
+        TomTom_all.drop(columns=id_col, inplace=True)
+TomTom_all.head()
 
-# Read the DBF
-TomTom_0708 = gpd.read_file(dbf_path)
-TomTom_0708.columns
 
-#%% the other TomTom data
-"d:\paper2\Data\extraData\jobs_6954152_results_akl.shapefile\akl_0_8_00-9_00_1.dbf"
-"d:\paper2\Data\extraData\jobs_6954152_results_akl.shapefile\akl_0_12_00-13_00_2.dbf"
-"d:\paper2\Data\extraData\jobs_6954152_results_akl.shapefile\akl_0_16_00-17_00_3.dbf"
-"d:\paper2\Data\extraData\jobs_6954152_results_akl.shapefile\akl_0_17_00-18_00_4.dbf"
-"d:\paper2\Data\extraData\jobs_6954152_results_akl.shapefile\akl_0_20_00-21_00_5.dbf"
+#%% link prefixes to times
+for i in range(0, len(dfs)):
+    print(dfs[i].columns)
+    # akl_0_7_00-8_00_0     BS
+    # akl_0_8_00-9_00_1     CS2
+    # akl_0_12_00-13_00_2   CS3 
+    # akl_0_16_00-17_00_3   CS4 
+    # akl_0_17_00-18_00_4   CS5
+    # akl_0_20_00-21_00_5   CS6
+
+
+
+#%%
+prefix_map = {
+    "BS_": "TT0708_",
+    "CS2_": "TT0809_",
+    "CS3_": "TT1213_",
+    "CS4_": "TT1617_",
+    "CS5_": "TT1718_",
+    "CS6_": "TT2021_",
+}
+
+for old, new in prefix_map.items():
+    TomTom_all.rename(
+        columns={c: c.replace(old, new) for c in TomTom_all.columns if c.startswith(old)},
+        inplace=True
+    )
+
+TomTom_all.columns
 #%%
 #Id is the variable used for linking
 #MedSp - The median speed for this time period (kph)
 #Hits - The number of measurements used for calculation
-TomTom_0708[['BS_Id', 'BS_MedSp', 'BS_Hits']]
+#TomTom_medspeed_aug = TomTom_all[['TT0708_Id', 'TT0708_MedSp', 'TT0708_Hits']]
+cols = [c for c in TomTom_all.columns 
+        if any(c.endswith(suffix) for suffix in ["_Id", "_MedSp", "_Hits"])
+        and c.startswith("TT")]
+
+TomTom_medspeed_aug = TomTom_all[cols].copy()
+TomTom_medspeed_aug.head()
+#%%
+TomTom_medspeed_aug.rename(columns={"TT0708_Id": "TT_Id"}, inplace=True)
+
 
 #%% join this to the 'edges'
 print(len(TomTom_missingedges)) # 86
-print(len(TomTom_0708)) # 65164
-TomTom_missingedges_0708 = TomTom_missingedges.merge(TomTom_0708[['BS_Id', 'BS_MedSp', 'BS_Hits']], left_on = "Id", right_on='BS_Id', how='left')
-print(len(TomTom_missingedges_0708)) # 86
-TomTom_missingedges_0708.head() 
-#%% now we have osm_id and TomTom counts
-print(len(TomTom_missingedges_0708)) # 86 
-print(TomTom_missingedges_0708.Id.nunique()) # 86
-print(TomTom_missingedges_0708.osm_id.nunique()) # 75, more TomTom ids than osm edges --> some edges have wto counts...
+print(len(TomTom_medspeed_aug)) # 65,313
+TomTom_missingedges_medspeed = TomTom_missingedges.merge(TomTom_medspeed_aug, left_on = "Id", right_on='TT_Id', how='left')
+print(len(TomTom_missingedges_medspeed)) # 86
+print(TomTom_missingedges_medspeed.Id.nunique()) # 86
+print(TomTom_missingedges_medspeed.osm_id.nunique()) # 75 --> some osmids have been assigned multiple TomTom counts
+TomTom_missingedges_medspeed.head() 
 
-TomTom_missingedges_0708[['osm_id','BS_Id', 'BS_MedSp', 'BS_Hits']]
+
+
+#%% now we have osm_id and TomTom counts, but some osmids have been assigned multiple TomTom counts
+TomTom_missingedges_medspeed["osm_id"].value_counts()[lambda x: x > 1] # 8 osmids have 2 to 3 TomTom ids assigned to them
+# they are different ids, i.e., different segments, would I be right to sum them?
+# no becuase it's speed, not counts
+# could chose one of them randomly or the longer one - but length doesn't equal matching length with osm segment
+# or take the median of the two?
+# decideded to take the bigger median speed
+
+
+#%%
+pd.set_option('display.max_columns', None)
+TomTom_missingedges_medspeed[TomTom_missingedges_medspeed.duplicated(subset="osm_id", keep=False)].head()
+
+#%% keep the osm_id assigned that has the highest median speed in the TomTom sample
+# sort descending by TT0708_MedSp so highest comes first
+TomTom_missingedges_medspeed = TomTom_missingedges_medspeed.sort_values('TT0708_MedSp', ascending=False)
+# drop duplicates based on osm_id, keeping the first (highest TT0708_MedSp)
+TomTom_missingedges_medspeed = TomTom_missingedges_medspeed.drop_duplicates(subset='osm_id', keep='first')
+print(TomTom_missingedges_medspeed.Id.nunique()) # 75
+print(TomTom_missingedges_medspeed.osm_id.nunique()) # 75, no more duplicate osm ids
+
+
+#%% TomTom media speed is in km/h, need it to be in m/s 
+TomTom_missingedges_medspeed.columns
 
 
 #%%
 maxspeed_speed_stats_seasons_h_u.head()
 #%% finalise final speed column, i.e., fill na's with TomTom if possible, otherwise osm speed limit
+medsp_cols = [c for c in TomTom_missingedges_medspeed.columns if c.endswith('_MedSp')] # all MedSp columns
+TomTom_missingedges_medspeed[medsp_cols] = TomTom_missingedges_medspeed[medsp_cols] / 3.6 # Convert km/h → m/s
+#%% round the median speed to 1 decimal
+TomTom_missingedges_medspeed[medsp_cols] = TomTom_missingedges_medspeed[medsp_cols].round(1)
+
+#%% drop unneded columns
+TomTom_missingedges_medspeed = TomTom_missingedges_medspeed.drop(columns=['Id', 'Segment Id', 'NewSegId', 'Length', 'FRC', 'geometry', 'TT_Id'])
+#%%
+TomTom_missingedges_medspeed = TomTom_missingedges_medspeed.rename(
+    columns={
+        "SpeedLimit": "TT_SpeedLimit",
+        "StreetName": "TT_StreetName"
+    }
+)
+
+TomTom_missingedges_medspeed.head()
+
+
+#%% add season ans time of day
+TomTom_missingedges_medspeed['season'] = 'winter'
+
+#%% tomtom times of day are not the same as my Uber aggregation, must find median on median depending on time of day
+# for 07 to 08 to 09
+# and 16 to 17 to 18
+
+# weigthed median, as hits are known
+import numpy as np
+
+def weighted_median_row(row, med_cols, count_cols):
+    """
+    Compute weighted median for a single row across multiple median columns.
+
+    Parameters:
+        row: pandas Series (the row)
+        med_cols: list of column names with medians
+        count_cols: list of column names with counts/hits
+
+    Returns:
+        float: weighted median
+    """
+    values = []
+    for med_col, count_col in zip(med_cols, count_cols):
+        n = row[count_col]
+        if n > 0 and not np.isnan(row[med_col]):
+            values.extend([row[med_col]] * int(n))
+    if len(values) == 0:
+        return np.nan
+    return np.median(values)
+
+
+TomTom_missingedges_medspeed['TT0709_MedSp'] = TomTom_missingedges_medspeed.apply(weighted_median_row, axis=1, args=(['TT0708_MedSp', 'TT0809_MedSp'], ['TT0708_Hits', 'TT0809_Hits']))
+TomTom_missingedges_medspeed['TT1618_MedSp'] = TomTom_missingedges_medspeed.apply(weighted_median_row, axis=1, args=(['TT1617_MedSp', 'TT1718_MedSp'], ['TT1617_Hits', 'TT1718_Hits']))
+
+TomTom_missingedges_medspeed = TomTom_missingedges_medspeed.drop(columns=['TT0708_MedSp', 'TT0809_MedSp', 'TT1617_MedSp', 'TT1718_MedSp'])
+
+TomTom_missingedges_medspeed.head()
+
+#%% restructure the df
+TomTom_missingedges_medspeed = TomTom_missingedges_medspeed.drop(columns=['TT0708_MedSp', 'TT0809_MedSp', 'TT1617_MedSp', 'TT1718_MedSp'])
+
+#%%
+hits_cols = [c for c in TomTom_missingedges_medspeed.columns if c.endswith('_Hits')]
+TomTom_missingedges_medspeed = TomTom_missingedges_medspeed.drop(columns=hits_cols)
+
+#%%
+medsp_cols = [c for c in TomTom_missingedges_medspeed.columns if c.endswith('_MedSp')]
+# Keep all other columns except the MedSp columns
+id_vars = [c for c in TomTom_missingedges_medspeed.columns if c not in medsp_cols]
+
+
+TomTom_missingedges_medspeed_long = TomTom_missingedges_medspeed.melt(
+    id_vars=id_vars,
+    value_vars=medsp_cols,
+    var_name='hour_of_day',  # temporary name for the column containing the original column name
+    value_name='TT_MedSp'
+)
+
+TomTom_missingedges_medspeed_long
+
+
+#%% update hour_of_day column
+hour_map = {
+    'TT0709_MedSp': '07 to 09',
+    'TT1213_MedSp': '12 to 13',
+    'TT1618_MedSp': '16 to 18',
+    'TT2021_MedSp': '20 to 21'
+}
+
+TomTom_missingedges_medspeed_long['hour_of_day'] = TomTom_missingedges_medspeed_long['hour_of_day'].map(hour_map)
+TomTom_missingedges_medspeed_long.head()
+
+
+
+
+#%% add TomTom data to traj data
+
 
 
 #%% look at the geometry of the shortest path, must be LineString
