@@ -1877,24 +1877,6 @@ speed_lu['hour_of_day'] = speed_lu['hour_of_day'].astype('str')
 speed_lu.dtypes
 
 
-#%%
-# match the median speed by all users, same season, same time of day to the lookup
-speed_lu = speed_lu.merge(TomTom_missingedges_medspeed_long, on=['id', 'season', 'hour_of_day'], how = 'left') # left to keep the nan
-speed_lu 
-#%% was merge succesful?
-speed_lu[speed_lu['median_speed_ms'].isna()] # none are na!
-
-#%% are the edge ids from TomTom listed in speedlu
-T_edges = TomTom_missingedges_medspeed_long['id'].unique()
-mask = speed_lu['id'].isin(T_edges)
-speed_lu[mask]  # rows in speed_lu that have id in T_edges
-
-#%% why are these edges not in the speed lookup already?
-# recaclualted speed_stats_u - are the ids in here?
-# makes sense that these are only the ones with uber data
-mask = speed_stats_u['id'].isin(T_edges)
-speed_stats_u[mask] # 0 rows to show
-
 #%% done the TomTom matching manually, which file did I use?
 import geopandas as gpd
 edges_noSpeed = gpd.read_parquet(r'E:/paper2/Data/shortestpath_output/speed_lookup/edges_noSpeed.parquet')
@@ -1940,20 +1922,11 @@ print(len(success_gdf_final)) # 1,361,041 edges builing shortest paths
 print(success_gdf_final.id.nunique()) # 23,700 unique edges along these shortest paths
 success_gdf_final.head()
 
-#%% look at information in shortest path gdf
-success_gdf_final.head()
 # segment length is 'length'
 # missing timestamp information - need timestamp of origin to get season, hour of day and timestamps of syn trajectories
 # uid have odid and orig/dest xy
 
-#%% 
-success_gdf_final.odid.unique()[0]
-#106_112_20190609_a25cb890ea47c1ff798cfbfc7b990cd57def01a9_791
-#   _   _date    _uid                                     _
-# cannot get timestamp from odid
-# are there point ids in the odidid
 
-# how to link the syn traj back to the full traj??
 
 #%% OD open in QGIS
 # see if all odid are in here
@@ -2179,31 +2152,100 @@ success_gdf_final.speed_source.value_counts(dropna=False)
 
 
 
+
+
+
+
+
+#%%###############################################################
+# SYNTHETIC TRAJECTORIES START HERE
+#%%###############################################################
+import geopandas as gpd
+syntraj_base = gpd.read_parquet(r"D:\paper2\Data\shortestpath_output/cloaked_od_shortestpaths_final_addedKeys_inclSpeed.parquet")
+syntraj_base.head()
+
 #%% FILL GAPS IN TRAJECTORIES (introduced by cloaking)
 # (1) add points on shortest path - distance based on speed
 # add synthetic points based on shortest path geometry and speed info
 from shapely.geometry import LineString
-if ~success_gdf_final.geometry.apply(lambda g: isinstance(g, LineString)).any():
+if ~syntraj_base.geometry.apply(lambda g: isinstance(g, LineString)).any():
     print("MUST check geometry, not every edge is a  LineString")
 
-#%%###############################################################
+
+#%% must drop edges with nan speed --> cannot calculate syntentic trajectories without a baseline speed
+nan_mask = syntraj_base['median_speed_ms'].isna()
+syntraj_base = syntraj_base.loc[~nan_mask].reset_index(drop=True)
+
+#%% (1) add synthetic trajectory points at every second
+import numpy as np
+import geopandas as gpd
+from shapely.geometry import Point
+
+syn_sinterval = 1  # seconds between points
+
+# --- spacing and segment lengths ---
+speed_mps = syntraj_base['median_speed_ms'].values
+segment_lengths = syntraj_base['length_m'].values
+spacing = speed_mps * syn_sinterval
+
+# --- compute number of points per segment ---
+leftover = 0
+num_points = np.zeros(len(syntraj_base), dtype=int)
+for i, seg_len in enumerate(segment_lengths):
+    n = max(0, int(np.floor((seg_len - max(0, spacing[i] - leftover)) / spacing[i])))
+    num_points[i] = n
+    leftover = seg_len - (max(0, spacing[i] - leftover) + (n-1)*spacing[i]) if n > 0 else leftover + seg_len
+
+# --- expand rows ---
+rows_expanded = syntraj_base.loc[syntraj_base.index.repeat(num_points)].reset_index(drop=True)
+
+# --- compute distances per segment ---
+distances_list = []
+leftover = 0
+syntraj_base = syntraj_base.reset_index(drop=True)
+for i, row in syntraj_base.iterrows():
+    n = num_points[i]
+    if n > 0:
+        d = max(0, spacing[i] - leftover) + spacing[i] * np.arange(n)
+        distances_list.append(d)
+        leftover = row.length_m - d[-1]
+distances = np.concatenate(distances_list)
+
+# --- interpolate points along each line (loop per segment, not per point) ---
+all_points = []
+idx = 0
+for i, row in syntraj_base.iterrows():
+    n = num_points[i]
+    if n > 0:
+        d = distances[idx: idx + n]
+        all_points.extend([row.geometry.interpolate(dist) for dist in d])
+        idx += n
+
+rows_expanded['geometry'] = all_points
+
+# --- compute times and unix ---
+rows_expanded['time_sec_sinceOrigin'] = np.arange(len(rows_expanded)) * syn_sinterval
+rows_expanded['unix'] = syntraj_base['unix_timestamp_origin'].iloc[0] + rows_expanded['time_sec_sinceOrigin']
+
+# --- copy speed and source ---
+rows_expanded['speed_mps'] = rows_expanded['median_speed_ms']
+rows_expanded['speed_source'] = rows_expanded['speed_source']
+rows_expanded['odid'] = rows_expanded['odid']
+rows_expanded['uid'] = rows_expanded['uid']
+
+# ran for 64mins
+
+#%%
+# rows_expanded.columns # still has orig, dest columns etc (if needed)
+
+# --- create GeoDataFrame ---
+syn_points_gdf = gpd.GeoDataFrame(
+    rows_expanded[['geometry', 'unix', 'time_sec_sinceOrigin', 'id', 'speed_mps', 'speed_source', 'odid', 'uid']],
+    crs=syntraj_base.crs
+)
+
+syn_points_gdf # 42,224,557 points
 
 
-
-
-#%% number of unique edges in edges_noSpeed should and unique in speedloookup based on trajectories 
-# should be the same as in success_gdf_final
-#%% must add scenarios for each user, all season and all hour of day for these edges
-# for those 75, I can fill maxspeed Na with the Tom tom speedlimt
-# other na maxspeed will be dropped
-
-#%% scenarios for each user, to link speedlookup to speeds based on user and time of shortest path
-# or can i say, "if no match is found, just look for the id" - might be good to have a place holder uid like -9999 or 'n/a' to select this user
-# that would be a fallback option
-
-
-
-
-
-
-
+#%% save these synthetic trajectories!
+syn_points_gdf.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_raw.parquet')
