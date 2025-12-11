@@ -2113,11 +2113,71 @@ success_gdf_final.head()
 success_gdf_final.median_speed_ms.isna().any() # True, need filling
 
 #%% where do i get maxspeed data from?
+edges = gpd.read_parquet(r"D:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched\OriginDestination_CloakingAreas\NetworkShortestPath/edges.parquet")
+edges.head() # has maxspeed column!
+
+#%% all edges for study area, not just shortest path
+edges_maxspeed = edges[['id', 'maxspeed']].copy()
+edges_maxspeed.head()
+
+#%% tomtom
+import geopandas as gpd
+TomTom_missingedges = gpd.read_file(r'e:\paper2\Data\TomTom_osmid_shortestpathwnospeed.gpkg')
+TomTom_missingedges.head()
+
+#%% add the tomtom speedlimit to fill na's
+edges_maxspeed = edges_maxspeed.merge(TomTom_missingedges[['osm_id', 'SpeedLimit']], left_on='id', right_on = 'osm_id', how = 'left')
+edges_maxspeed
+
+#%% fill na maxspeed wirth Speedlimit from TomTom
+edges_maxspeed['maxspeed'] = edges_maxspeed['maxspeed'].fillna(edges_maxspeed['SpeedLimit'])
+
+#%% clean up df
+edges_maxspeed = edges_maxspeed.drop(columns=['osm_id', 'SpeedLimit'])
+edges_maxspeed
+
+#%% add maxspeed to shortest path edges df
+success_gdf_final = success_gdf_final.merge(edges_maxspeed, on='id', how='left')
+success_gdf_final.head()
+
+#%% fill na with maxspeed, keep track of data source
+success_gdf_final['median_speed_ms'] = success_gdf_final['median_speed_ms'].fillna(success_gdf_final['maxspeed'])
+success_gdf_final['speed_source'] = success_gdf_final['speed_source'].fillna('speed limit') # might have filled speed_source even for edges with no speed
+success_gdf_final.head()
+
+#%%
+print(success_gdf_final['speed_source'].unique()) # includes all speed sources
+print(success_gdf_final['speed_source'].isna().any()) # False, problematic - update with np.where
+print(success_gdf_final['median_speed_ms'].isna().any())
+
+#%% fix speed_source column
+import numpy as np
+
+success_gdf_final['speed_source'] = np.where(
+    success_gdf_final['median_speed_ms'].isna(),
+    np.nan,  
+    success_gdf_final['speed_source']  
+)
+
+print(success_gdf_final['speed_source'].unique()) # includes all speed sources
+print(success_gdf_final['speed_source'].isna().any()) # True
+print(success_gdf_final['median_speed_ms'].isna().any()) # True
+
+success_gdf_final.head()
+
+#%% can drop maxpseed column
+success_gdf_final = success_gdf_final.drop(columns=['maxspeed'])
+#%%
+success_gdf_final['median_speed_ms'] = pd.to_numeric(
+    success_gdf_final['median_speed_ms'], errors='coerce'
+)
+
+success_gdf_final.to_parquet(r"D:\paper2\Data\shortestpath_output/cloaked_od_shortestpaths_final_addedKeys_inclSpeed.parquet")
+
+#%%
+success_gdf_final.speed_source.value_counts(dropna=False)
 
 
-
-
-#%% must then update missing maxspeed with TomTom speed limits to fill remaining no speeds with speed limits
 
 #%% FILL GAPS IN TRAJECTORIES (introduced by cloaking)
 # (1) add points on shortest path - distance based on speed
