@@ -2249,3 +2249,41 @@ syn_points_gdf # 42,224,557 points
 
 #%% save these synthetic trajectories!
 syn_points_gdf.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_raw.parquet')
+
+
+
+#%%
+#%% (2) downsample  to show randomness
+import random
+import pandas as pd
+
+# set your fraction limits
+frac_min = 0.1
+frac_max = 0.2
+
+# --- downsample per odid ---
+def downsample_group(group):
+    random_frac = random.uniform(frac_min, frac_max)
+    return group.sample(frac=random_frac, random_state=None)
+
+d_syn_points_gdf = (
+    syn_points_gdf
+    .groupby("odid", group_keys=False)
+    .apply(downsample_group)
+    .reset_index(drop=True)
+)
+
+
+
+# --- add point index per trajectory ---
+# sort by odid and unix first
+d_syn_points_gdf = d_syn_points_gdf.sort_values(by=["odid", "unix"])
+d_syn_points_gdf.reset_index(inplace=True, drop=True)
+# assign sequential index per odid
+d_syn_points_gdf["synpoint_id"] = d_syn_points_gdf.groupby("odid").cumcount() + 1
+
+
+d_syn_points_gdf # 6,365,725  points after downsampling
+
+#%%
+syn_points_gdf.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_downsampled_10to20.parquet')
