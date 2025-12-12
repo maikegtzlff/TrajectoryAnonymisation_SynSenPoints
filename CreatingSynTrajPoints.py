@@ -2340,6 +2340,12 @@ print(len(traj_cloaked)) #8466318
 traj_mm.to_parquet(r'E:\paper2\Data\trajectories/traj_cloaked_anotated_mapmatched_attributes_updatedMMsuccess.parquet')
 traj_cloaked.to_parquet(r'E:\paper2\Data\trajectories/traj_cloaked_anotated_mapmatched_attributes_updatedMMsuccess_CLOAKED.parquet')
 
+#%% ran out of ram
+import pandas as pd
+import geopandas as gpd
+
+traj_cloaked = gpd.read_parquet(r'E:\paper2\Data\trajectories/traj_cloaked_anotated_mapmatched_attributes_updatedMMsuccess_CLOAKED.parquet')
+d_syn_points_gdf = gpd.read_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_downsampled_10to20.parquet')
 
 #%% can i add an odid column? 
 # odid = point_id_t of origin plus point_id_t of destination plus tid_subid
@@ -2373,6 +2379,71 @@ def assign_syn_point_ids(group):
 d_syn_points_gdf = d_syn_points_gdf.groupby('odid', group_keys=False).apply(assign_syn_point_ids)
 d_syn_points_gdf.head()
 
+#%%
+d_syn_points_gdf['point_id_t'] = d_syn_points_gdf['syn_point_id_t']
+# must both have the same crs and geometry column
+d_syn_points_gdf = d_syn_points_gdf.rename_geometry('match_geometry')
+d_syn_points_gdf.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_downsampled_10to20_point_id_t.parquet')
+
+
 #%% check
 o_s = d_syn_points_gdf.odid.unique()[0]
-d_syn_points_gdf[d_syn_points_gdf['odid']== o_s]
+s_s = d_syn_points_gdf[d_syn_points_gdf['odid']== o_s]
+s_s
+#%%
+tid_s = s_s.tid_subid.unique()[0]
+tid_s
+#%% concat syntethic points with cloaked ones
+# must have same crs 
+print(traj_cloaked.crs)
+print(d_syn_points_gdf.crs)
+#%%
+traj_cloaked = traj_cloaked.to_crs(2193)
+print(traj_cloaked.crs == d_syn_points_gdf.crs)
+
+#%% columns 
+print(d_syn_points_gdf.columns) # could turn unix into datetime_loc_tz
+print(traj_cloaked.columns)
+
+#%%
+d_syn_points_gdf.rename(columns={'unix': 'unix_timestamp'}, inplace=True) # unix should be unix_timestamp
+# can add this based on unix already datetime_loc_tz
+d_syn_points_gdf['datetime_loc_tz'] = pd.to_datetime(d_syn_points_gdf['unix_timestamp'], unit='s', utc=True).dt.tz_convert('Pacific/Auckland')
+d_syn_points_gdf.head()
+
+
+#%% concat and sort by tid_subid and point_id_t
+import pandas as pd
+traj_filled = pd.concat([traj_cloaked, d_syn_points_gdf], ignore_index=True)
+traj_filled = traj_filled.sort_values(by=['tid_subid', 'point_id_t']).reset_index(drop=True)
+traj_filled.head(30)
+
+
+#%% look at a trajectory I know that got filled
+pd.set_option('display.max_columns', None)
+pd.set_option('display.max_rows', None)
+tf_s = traj_filled[traj_filled['tid_subid'] == tid_s]
+tf_s[['datetime_loc_tz', 'point_id_t']] # synthetic points sit nicely (apart from decimals in point_id_t)
+# multiple odid for one main traj - ok, means multiple sensitive locations in one trip
+
+#%% look at timestamps - 'time to destination'
+# time gap between last synthetic and first real point
+
+# index 11748634 vs 35 / point_id_t 180.91666 vs 189
+# 4:29:53 vs 9:45:12 - that is over 5 hours
+
+# 679.666 vs 684
+# 14:57 vs 15:36
+
+# check timestamps of syn traj in relation to real
+# Check strictly increasing
+is_ordered = traj_filled.groupby('tid_subid')['unix_timestamp'].apply(lambda x: x.is_monotonic_increasing)
+# Show tid_subid that are NOT ordered
+unordered = is_ordered[~is_ordered]
+print(unordered)
+
+
+#%%
+traj_filled.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/trajectories_filled_synthetically.parquet')
+
+#%% update point_id_t by tid_subid so that we do not have decimals - final step to prevent attacks
