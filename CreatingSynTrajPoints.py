@@ -2304,15 +2304,75 @@ d_syn_points_gdf # 6,346,637   points after downsampling
 d_syn_points_gdf.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_downsampled_10to20.parquet')
 
 
-
-
-
-
-
-
-
-
 #%% explore synthetic trajectories
-print(d_syn_points_gdf.time_sec_sinceOrigin.min())
-print(d_syn_points_gdf.time_sec_sinceOrigin.max())
-print(d_syn_points_gdf.time_sec_sinceOrigin.median()) #21038333
+import geopandas as gpd
+
+d_syn_points_gdf = gpd.read_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_downsampled_10to20.parquet')
+d_syn_points_gdf.head()
+# technicallty do not need the time_sec_sinceOrigin column anymore
+
+
+
+
+
+#%% (3) must join syn traj to cloaked traj
+# odid must have info on origin an destination point_id_t
+# i.e., 22_1037_20191215_ca1785cf9ad0d2b30f7ce72c2aaf45ef95001515_3049
+# connecting point 22 to 1037 for user ca1785cf9ad0d2b30f7ce72c2aaf45ef95001515 on  20191215?
+# what is it at the end - tid_subid
+# odid = point_id_t of origin plus point_id_t of destination pllus tid_subid
+
+traj_mm = gpd.read_parquet(r'd:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched\traj_cloaked_anotated_mapmatched_attributes_updatedMMsuccess.parquet')
+traj_mm.head()
+#%%
+traj_mm.columns # 'cloaking' = sensitive --> must be removed
+
+#%%
+traj_mm[['point_id', 'point_id_t', 'cloaking', 'tid', 'tid_subid']].head()
+
+
+#%% created a cloaked version
+print(len(traj_mm)) # 13342610
+traj_cloaked = traj_mm[traj_mm['cloaking'] != 'sensitive']
+print(len(traj_cloaked)) #8466318
+
+#%% export traj to e drive
+traj_mm.to_parquet(r'E:\paper2\Data\trajectories/traj_cloaked_anotated_mapmatched_attributes_updatedMMsuccess.parquet')
+traj_cloaked.to_parquet(r'E:\paper2\Data\trajectories/traj_cloaked_anotated_mapmatched_attributes_updatedMMsuccess_CLOAKED.parquet')
+
+
+#%% can i add an odid column? 
+# odid = point_id_t of origin plus point_id_t of destination plus tid_subid
+# must know origin and destination first
+d_syn_points_gdf.head()
+
+#%% get point_id_t, and tid_subid columns
+d_syn_points_gdf[['orig_point_id_t', 'dest_point_id_t', 'tid_subid']] = (
+    d_syn_points_gdf['odid'].str.split('_', n=2, expand=True)
+)
+d_syn_points_gdf['orig_point_id_t'] = d_syn_points_gdf['orig_point_id_t'].astype(int)
+d_syn_points_gdf['dest_point_id_t'] = d_syn_points_gdf['dest_point_id_t'].astype(int)
+
+d_syn_points_gdf.head()
+
+
+#%% syn point id should be between origin and destination point id
+import numpy as np
+
+def assign_syn_point_ids(group):
+    start = group['orig_point_id_t'].iloc[0]
+    end = group['dest_point_id_t'].iloc[0]
+    n = len(group)
+
+    # want n unique values strictly between start and end
+    group['syn_point_id_t'] = np.linspace(start, end, n+2)[1:-1]
+    return group
+
+
+
+d_syn_points_gdf = d_syn_points_gdf.groupby('odid', group_keys=False).apply(assign_syn_point_ids)
+d_syn_points_gdf.head()
+
+#%% check
+o_s = d_syn_points_gdf.odid.unique()[0]
+d_syn_points_gdf[d_syn_points_gdf['odid']== o_s]
