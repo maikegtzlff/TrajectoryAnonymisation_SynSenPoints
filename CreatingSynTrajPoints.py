@@ -2298,10 +2298,10 @@ d_syn_points_gdf.reset_index(inplace=True, drop=True)
 d_syn_points_gdf["synpoint_id"] = d_syn_points_gdf.groupby("odid").cumcount() + 1
 
 
-d_syn_points_gdf # 6,365,725  points after downsampling
+d_syn_points_gdf # 6,346,637   points after downsampling
 
 #%%
-syn_points_gdf.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_downsampled_10to20.parquet')
+d_syn_points_gdf.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_downsampled_10to20.parquet')
 
 
 
