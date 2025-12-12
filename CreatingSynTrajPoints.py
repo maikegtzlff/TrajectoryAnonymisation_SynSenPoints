@@ -2224,8 +2224,8 @@ for i, row in syntraj_base.iterrows():
 rows_expanded['geometry'] = all_points
 
 # --- compute times and unix ---
-rows_expanded['time_sec_sinceOrigin'] = np.arange(len(rows_expanded)) * syn_sinterval
-rows_expanded['unix'] = syntraj_base['unix_timestamp_origin'].iloc[0] + rows_expanded['time_sec_sinceOrigin']
+#rows_expanded['time_sec_sinceOrigin'] = np.arange(len(rows_expanded)) * syn_sinterval  #MISCACLUALTED - this must be by odid
+#rows_expanded['unix'] = syntraj_base['unix_timestamp_origin'].iloc[0] + rows_expanded['time_sec_sinceOrigin']
 
 # --- copy speed and source ---
 rows_expanded['speed_mps'] = rows_expanded['median_speed_ms']
@@ -2247,12 +2247,27 @@ syn_points_gdf = gpd.GeoDataFrame(
 syn_points_gdf # 42,224,557 points
 
 
+#%% recalculate timestamps unix and time_sec_sinceOrigin
+ # --- compute time since origin per odid ---
+syn_points_gdf['time_sec_sinceOrigin'] = syn_points_gdf.groupby('odid').cumcount() * syn_sinterval
+
+# --- compute unix timestamp per odid ---
+# first get the origin unix per odid
+origin_unix = syntraj_base.set_index('odid')['unix_timestamp_origin'].to_dict()
+syn_points_gdf['unix'] = syn_points_gdf['odid'].map(origin_unix) + syn_points_gdf['time_sec_sinceOrigin']
+
+print(syn_points_gdf.time_sec_sinceOrigin.max())
+print(syn_points_gdf.time_sec_sinceOrigin.median()) # 25 minutes
+
+
+syn_points_gdf
+
 #%% save these synthetic trajectories!
 syn_points_gdf.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_raw.parquet')
 
 
 
-#%%
+
 #%% (2) downsample  to show randomness
 import random
 import pandas as pd
@@ -2287,3 +2302,17 @@ d_syn_points_gdf # 6,365,725  points after downsampling
 
 #%%
 syn_points_gdf.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_downsampled_10to20.parquet')
+
+
+
+
+
+
+
+
+
+
+#%% explore synthetic trajectories
+print(d_syn_points_gdf.time_sec_sinceOrigin.min())
+print(d_syn_points_gdf.time_sec_sinceOrigin.max())
+print(d_syn_points_gdf.time_sec_sinceOrigin.median()) #21038333
