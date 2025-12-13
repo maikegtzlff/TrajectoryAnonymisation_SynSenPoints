@@ -2164,6 +2164,13 @@ import geopandas as gpd
 syntraj_base = gpd.read_parquet(r"D:\paper2\Data\shortestpath_output/cloaked_od_shortestpaths_final_addedKeys_inclSpeed.parquet")
 syntraj_base.head()
 
+
+#%% look at timestamps
+syntraj_base.columns
+#unix_timestamp_destination
+#datetime_akl_origin
+#odid
+
 #%% FILL GAPS IN TRAJECTORIES (introduced by cloaking)
 # (1) add points on shortest path - distance based on speed
 # add synthetic points based on shortest path geometry and speed info
@@ -2265,9 +2272,217 @@ syn_points_gdf
 #%% save these synthetic trajectories!
 syn_points_gdf.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_raw.parquet')
 
+#%% the first syn point has the same timestamp as the last real one, fix this
+syn_points_gdf['unix'] = syn_points_gdf['unix'] + 1
+syn_points_gdf['time_sec_sinceOrigin'] = syn_points_gdf['time_sec_sinceOrigin'] + 1
+
+syn_points_gdf.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_raw.parquet')
+
+#####################################################################
+#%% FIX TIMESTAMP of last syn point in relation to destination timestamp
+import geopandas as gpd
+syn_points_gdf = gpd.read_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_raw.parquet')
+
+#%% timestamp info linked to odid
+# timestamp lookup
+syntraj_base = gpd.read_parquet(r"D:\paper2\Data\shortestpath_output/cloaked_od_shortestpaths_final_addedKeys_inclSpeed.parquet")
+
+odid_timestamps = syntraj_base[['odid', 'unix_timestamp_origin', 'unix_timestamp_destination']]
+odid_timestamps = odid_timestamps.drop_duplicates()
+odid_timestamps
+
+#%% join timestamps to synthetic trajectories
+syn_points_gdf = syn_points_gdf.merge(odid_timestamps, on = 'odid', how='left')
+syn_points_gdf.head() # unix must be between unix_timestamp_origin and unix_timestamp_destination
+
+
+# unix must be bigger than unix_timestamp_origin
+# unix must be smaller than unix_timestamp_destination
+# could also be the exact same second (or plus/-5) due to GPS errors
+#%% add a colum for difference to origin/origin
+syn_points_gdf['diff_to_unixOrigin'] = syn_points_gdf['unix'] - syn_points_gdf['unix_timestamp_origin']
+syn_points_gdf['diff_to_unixDestination'] = syn_points_gdf['unix_timestamp_destination'] - syn_points_gdf['unix']
+
+syn_points_gdf.head()
+#%%
+syn_points_gdf.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_raw.parquet')
+
+#%% 
+first_vals = syn_points_gdf.groupby('odid')['diff_to_unixOrigin'].first()
+all_zero = (first_vals == 0).all()
+all_zero # True --> must shift unix by 1 so that first syn point is not at the same time as last real one
+
+#%% flagg issues
+import numpy as np
+
+syn_points_gdf['timestamp_issue'] = np.where(
+    syn_points_gdf['diff_to_unixDestination'] < 0,  
+    True,                                           
+    False                                           
+)
+
+
+#%% negative diff_to_unixDestination values are the one where the timestamp of the synthetic trajectory is AFTER the destination timestamp
+ts_issues = syn_points_gdf[syn_points_gdf['timestamp_issue'] == True] #16,124,909 points out of 42,224,557
+print(ts_issues['diff_to_unixDestination'].min()) # -119,298 seconds --> 33 hours, over one day!
+print(ts_issues['diff_to_unixDestination'].median()) #-2309 --> 38 minutes
+
+#%% how are these distributed?
+import matplotlib.pyplot as plt
+import numpy as np  
+from matplotlib.ticker import FuncFormatter
+
+# use ggplot style
+plt.style.use('ggplot')
+
+# convert values
+vals_sec = ts_issues['diff_to_unixDestination']
+vals_hours = vals_sec / 3600
+vals_minutes = vals_sec / 60
+
+# create figure
+plt.figure(figsize=(10, 6))
+
+# histogram
+plt.hist(vals_hours, bins=50, edgecolor='black')
+
+# median line (red dashed)
+median_min = np.median(vals_minutes)
+plt.axvline(
+    median_min / 60,
+    color='blue',
+    linestyle='--',
+    label=f'Median = {median_min:.1f} min'
+)
+
+# 1 hour line (black solid)
+plt.axvline(
+    -1,
+    color='black',
+    linestyle='-',
+    label='1 hour'
+)
+
+# reverse x-axis
+plt.gca().invert_xaxis()
+
+# axis labels
+plt.xlabel('time past destination (hours)')
+plt.ylabel('Count')
+plt.title('Distribution of timestamps exceeding destination', fontsize=16, fontweight='normal', pad=15)
+
+# format y-axis in millions
+plt.gca().yaxis.set_major_formatter(FuncFormatter(lambda y, _: f'{y/1e6:.0f}M'))
+
+# legend
+plt.legend()
+
+plt.tight_layout()
+plt.show()
 
 
 
+#%% must look at odis with these timestamp issues
+# number of synthetic trajectories overall
+print(syn_points_gdf.odid.nunique()) # 32,007
+# number of trajectories with timestamp issue
+print(ts_issues.odid.nunique()) # 9,199
+
+
+#%% look ar the full odid
+# flag the full odid
+syn_points_gdf['odid_timestamp_issue'] = np.where(
+    syn_points_gdf['odid'].isin(ts_issues['odid'].unique()), 
+    True,                                                      
+    False                                                      
+)
+
+
+odid_tsIssues = syn_points_gdf[syn_points_gdf['odid_timestamp_issue'] == True]
+odid_tsIssues
+
+# must add length to these
+
+
+#%% look at odid length in meters and seconds
+odid_time = odid_tsIssues.groupby('odid')['diff_to_unixDestination'].first().reset_index()
+print(odid_time.diff_to_unixDestination.min()) # 3 seconds
+print(odid_time.diff_to_unixDestination.median()) # 190
+print(odid_time.diff_to_unixDestination.max()) #33,019
+print(odid_time.diff_to_unixDestination.std()) # 1,646
+
+
+#%% and length
+syntraj_base_tsIssues = syntraj_base[syntraj_base.odid.isin(ts_issues.odid.unique())].copy()
+syntraj_base_tsIssues['odid_length_sec'] = syntraj_base_tsIssues['unix_timestamp_destination'] - syntraj_base_tsIssues['unix_timestamp_origin']
+syntraj_base_tsIssues
+
+#%%
+syntraj_base_tsIssues.to_parquet(r'E:\paper2\Data\debugging/syntraj_base_tsIssues.parquet')
+#%%
+import geopandas as gpd
+syntraj_base_tsIssues = gpd.read_parquet(r'E:\paper2\Data\debugging/syntraj_base_tsIssues.parquet')
+
+#%%
+syntraj_base_tsIssues['length_sum_per_odid'] = syntraj_base_tsIssues.groupby('odid')['length'].transform('sum')
+syntraj_base_tsIssues.head()
+#%% reduced df
+syntraj_base_tsIssues_r = syntraj_base_tsIssues.drop_duplicates(subset=['odid'], keep='first')
+syntraj_base_tsIssues_r = syntraj_base_tsIssues_r[['odid', 'odid_length_sec', 'length_sum_per_odid']]
+syntraj_base_tsIssues_r
+
+#%%
+print(syntraj_base_tsIssues_r.odid_length_sec.min()) # 4 seconds
+print(syntraj_base_tsIssues_r.odid_length_sec.median()) # 191
+print(syntraj_base_tsIssues_r.odid_length_sec.max()) #33,020
+print(syntraj_base_tsIssues_r.odid_length_sec.std()) # 1,646
+
+print('')
+print('length in m')
+print(syntraj_base_tsIssues_r.length_sum_per_odid.min()) # 47
+print(syntraj_base_tsIssues_r.length_sum_per_odid.median()) # 7,566
+print(syntraj_base_tsIssues_r.length_sum_per_odid.max()) # 1,819,086
+print(syntraj_base_tsIssues_r.length_sum_per_odid.std()) # 70,925
+
+#%%
+import matplotlib.pyplot as plt
+plt.style.use('ggplot')
+
+plt.figure(figsize=(8, 6))
+plt.scatter(
+    syntraj_base_tsIssues_r['length_sum_per_odid'] / 1000,  # convert m → km
+    syntraj_base_tsIssues_r['odid_length_sec'] / 3600,      # in hours
+    color='blue',
+    edgecolor='black',
+    alpha=0.4
+)
+plt.xlabel('shortest path length (km)')
+plt.ylabel('gap introduced by cloaking (hours)')
+plt.show()
+
+
+#%% adding length to problematic odids
+odid_tsIssues = odid_tsIssues.merge(syntraj_base_tsIssues_r, on='odid', how='left')
+odid_tsIssues.head()
+
+
+
+#%%
+print(odid_tsIssues.odid_length_sec.median())
+print(odid_tsIssues.length_sum_per_odid.median())
+
+#%% ok, two scenarios
+# (1) timestamp destination issue: if ~ median/1 hour: shift destination points (which might include synthetic ones after the desination)
+# - must shift once trajectory is filled, because the raw (and possibly following trajectory points) must be shifted, not the inital synthetic ones
+
+# (2) split trajectories and do not fill them
+# how many would we split and not fill
+
+
+
+
+
+#####################################################################
 #%% (2) downsample  to show randomness
 import random
 import pandas as pd
@@ -2426,6 +2641,10 @@ tf_s = traj_filled[traj_filled['tid_subid'] == tid_s]
 tf_s[['datetime_loc_tz', 'point_id_t']] # synthetic points sit nicely (apart from decimals in point_id_t)
 # multiple odid for one main traj - ok, means multiple sensitive locations in one trip
 
+
+#%%
+traj_filled.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/trajectories_filled_synthetically.parquet')
+
 #%% look at timestamps - 'time to destination'
 # time gap between last synthetic and first real point
 
@@ -2443,7 +2662,18 @@ unordered = is_ordered[~is_ordered]
 print(unordered)
 
 
+#%% see if cloaked traj show the same problem
+# Check strictly increasing
+is_ordered = traj_cloaked.groupby('tid_subid')['unix_timestamp'].apply(lambda x: x.is_monotonic_increasing)
+# Show tid_subid that are NOT ordered
+unordered = is_ordered[~is_ordered]
+print(unordered) # none, cloaked ones are ok
+
+
 #%%
-traj_filled.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/trajectories_filled_synthetically.parquet')
+
+
+
+#%%
 
 #%% update point_id_t by tid_subid so that we do not have decimals - final step to prevent attacks
