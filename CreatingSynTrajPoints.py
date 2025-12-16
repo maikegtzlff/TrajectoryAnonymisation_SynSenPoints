@@ -2178,154 +2178,256 @@ from shapely.geometry import LineString
 if ~syntraj_base.geometry.apply(lambda g: isinstance(g, LineString)).any():
     print("MUST check geometry, not every edge is a  LineString")
 
+#%% is this where I have duplicates?
+dup_all = syntraj_base.duplicated(keep=False)
+df_dups = syntraj_base[dup_all]
 
-#%% must drop edges with nan speed --> cannot calculate syntentic trajectories without a baseline speed
-nan_mask = syntraj_base['median_speed_ms'].isna()
-syntraj_base = syntraj_base.loc[~nan_mask].reset_index(drop=True)
+print(f"Number of duplicated rows: {dup_all.sum()}") #26,271,440 - all rows that are part of a duplicated group
+df_dups
+#%%
+syntraj_base[syntraj_base.duplicated()].shape[0] #24,988,579 - duplicates after the first occurence
+#%% how often does each duplicate exist?
+syntraj_base.value_counts().reset_index(name='count').query("count > 1") # up to 190 counts
 
-#%% (1) add synthetic trajectory points at every second
-import numpy as np
-import geopandas as gpd
-from shapely.geometry import Point
+#%% look at duplicates
+import pandas as pd
+pd.set_option('display.max_columns', None)
+syntraj_base.head() # even the segment and odid_segmentid are duplicated. odid_segmentid should be unique/ season hour combination makes it unique
+# but season/hour are duplicated too
+# maybe linked to the id? multiple smaller edges with the same id
 
-syn_sinterval = 1  # seconds between points
+#%% drop duplicates - do not know where they came from
+print(len(syntraj_base)) # 26,349,620
+syntraj_base_nodup = syntraj_base.drop_duplicates().reset_index(drop=True)
+print(len(syntraj_base_nodup)) #1,361,041
+syntraj_base_nodup.head() # now the segments are in order
+# i.e., segment 1: u -> v, then segment 2: v  = u
 
-# --- spacing and segment lengths ---
-speed_mps = syntraj_base['median_speed_ms'].values
-segment_lengths = syntraj_base['length_m'].values
-spacing = speed_mps * syn_sinterval
+#%%
+syntraj_base_nodup.to_parquet(r"D:\paper2\Data\shortestpath_output/cloaked_od_shortestpaths_final_addedKeys_inclSpeed_noDuplicates.parquet")
+# looknig at the file sizes, duplicates were generated when adding speeds
+#%%
+syntraj_base_nodup.speed_source.value_counts(dropna=False)
+#%% look at nan speeds
+syntraj_base_nodup[syntraj_base_nodup['median_speed_ms'].isna()]
 
-# --- compute number of points per segment ---
-leftover = 0
-num_points = np.zeros(len(syntraj_base), dtype=int)
-for i, seg_len in enumerate(segment_lengths):
-    n = max(0, int(np.floor((seg_len - max(0, spacing[i] - leftover)) / spacing[i])))
-    num_points[i] = n
-    leftover = seg_len - (max(0, spacing[i] - leftover) + (n-1)*spacing[i]) if n > 0 else leftover + seg_len
+#%% fill nan speeds with speed from previous segment
+# but previous segment might be season/hour of day specific - want the fillna to be generic
 
-# --- expand rows ---
-rows_expanded = syntraj_base.loc[syntraj_base.index.repeat(num_points)].reset_index(drop=True)
+# look at one odid segment
+syntraj_base_nodup[syntraj_base_nodup['odid_segmentid'] == syntraj_base_nodup['odid_segmentid'].unique()[3]] # for this segment id we only have winter 0 to 7
+# syntraj_base[syntraj_base['odid_segmentid'] == syntraj_base_nodup['odid_segmentid'].unique()[0]] # for this segment id we only have winter 0 to 7
+# before dropping duplicates there would have been 15 entries for this, i.e., duplicated 14 times
 
-# --- compute distances per segment ---
-distances_list = []
-leftover = 0
-syntraj_base = syntraj_base.reset_index(drop=True)
-for i, row in syntraj_base.iterrows():
-    n = num_points[i]
-    if n > 0:
-        d = max(0, spacing[i] - leftover) + spacing[i] * np.arange(n)
-        distances_list.append(d)
-        leftover = row.length_m - d[-1]
-distances = np.concatenate(distances_list)
+# all segment ids are from the same season/hour - makes sense, they belong to one shortest path 
+# does that mean the speed from the previous edge can be used to fill missing na?
 
-# --- interpolate points along each line (loop per segment, not per point) ---
+#%% same odid will always be at the same season/time of day, which means I can fill na with previous row
+# Step 1: create a mask for rows where median_speed_ms is NaN
+mask_na = syntraj_base_nodup['median_speed_ms'].isna()
+
+# Step 2: forward-fill median_speed_ms within each odid
+syntraj_base_nodup['median_speed_ms'] = syntraj_base_nodup.groupby('odid')['median_speed_ms'].ffill()
+
+# Step 3: update speed_source only where it was NaN and a fill occurred
+syntraj_base_nodup.loc[mask_na & syntraj_base_nodup['median_speed_ms'].notna() & syntraj_base_nodup['speed_source'].isna(), 
+                 'speed_source'] = 'previous segment'
+syntraj_base_nodup.head()
+
+#%% are any nan left
+print(syntraj_base_nodup['median_speed_ms'].isna().any()) # true - not all have been filled
+syntraj_base_nodup.speed_source.unique()
+
+#%% look at remaining nan - are they the first segment and hence have no previous speed?
+na = syntraj_base_nodup[syntraj_base_nodup['median_speed_ms'].isna()] # 963, before 10,648 had missing value
+print(na.segment.unique()) # segments are not neceserally the first
+print(na.odid.nunique()) # 212 different odid that have missing speeds
+na.segment.value_counts() # but most are 0, i.e., the first segment
+
+#%% now to a backwards fill
+syntraj_base_nodup['median_speed_ms'] = syntraj_base_nodup.groupby('odid')['median_speed_ms'].ffill().bfill()
+syntraj_base_nodup.loc[mask_na & syntraj_base_nodup['median_speed_ms'].notna() & syntraj_base_nodup['speed_source'].isna(), 
+                 'speed_source'] = 'next segment'
+syntraj_base_nodup.head()
+
+#%%
+print(syntraj_base_nodup['median_speed_ms'].isna().any()) # False - all have been filled
+syntraj_base_nodup.speed_source.unique()
+#%%
+syntraj_base_nodup.speed_source.value_counts() 
+
+#%%
+syntraj_base_nodup.to_parquet(r"D:\paper2\Data\shortestpath_output/cloaked_od_shortestpaths_final_addedKeys_inclSpeed_noDuplicates_allEdgesHaveSpeed.parquet")
+
+
+
+
+#%%
+###################################
+# TIME-DRIVEN APPROACH
+###################################
 all_points = []
-idx = 0
-for i, row in syntraj_base.iterrows():
-    n = num_points[i]
-    if n > 0:
-        d = distances[idx: idx + n]
-        all_points.extend([row.geometry.interpolate(dist) for dist in d])
-        idx += n
+all_time = []
+all_unix = []
 
-rows_expanded['geometry'] = all_points
+all_odid = []
+all_speed_mps = []
+all_speed_source = []
 
-# --- compute times and unix ---
-#rows_expanded['time_sec_sinceOrigin'] = np.arange(len(rows_expanded)) * syn_sinterval  #MISCACLUALTED - this must be by odid
-#rows_expanded['unix'] = syntraj_base['unix_timestamp_origin'].iloc[0] + rows_expanded['time_sec_sinceOrigin']
+syn_sinterval  = 1
 
-# --- copy speed and source ---
-rows_expanded['speed_mps'] = rows_expanded['median_speed_ms']
-rows_expanded['speed_source'] = rows_expanded['speed_source']
-rows_expanded['odid'] = rows_expanded['odid']
-rows_expanded['uid'] = rows_expanded['uid']
+for odid, segs in syntraj_base_nodup.groupby('odid'):
+    segs = segs.reset_index(drop=True)
 
-# ran for 64mins
+    t = 1 # first record should be after one second, not the same time as the origin timestamp
+    unix = segs.loc[0, 'unix_timestamp_origin'] + 1 # start unix timestamp one second after origin timestamp
 
-#%%
-# rows_expanded.columns # still has orig, dest columns etc (if needed)
+    seg_idx = 0
+    dist_on_seg = 0
 
-# --- create GeoDataFrame ---
-syn_points_gdf = gpd.GeoDataFrame(
-    rows_expanded[['geometry', 'unix', 'time_sec_sinceOrigin', 'id', 'speed_mps', 'speed_source', 'odid', 'uid']],
-    crs=syntraj_base.crs
-)
+    while seg_idx < len(segs):
+        row = segs.loc[seg_idx]
+        speed = row.median_speed_ms
+        step = speed * syn_sinterval  # distance this second
 
-syn_points_gdf # 42,224,557 points
+        # move forward
+        dist_on_seg += step
 
+        # advance segments if needed
+        while dist_on_seg > row.length_m:
+            dist_on_seg -= row.length_m # leftover handling
+            seg_idx += 1
+            if seg_idx >= len(segs):
+                break
+            row = segs.loc[seg_idx]
 
-#%% recalculate timestamps unix and time_sec_sinceOrigin
- # --- compute time since origin per odid ---
-syn_points_gdf['time_sec_sinceOrigin'] = syn_points_gdf.groupby('odid').cumcount() * syn_sinterval
+        if seg_idx >= len(segs):
+            break
 
-# --- compute unix timestamp per odid ---
-# first get the origin unix per odid
-origin_unix = syntraj_base.set_index('odid')['unix_timestamp_origin'].to_dict()
-syn_points_gdf['unix'] = syn_points_gdf['odid'].map(origin_unix) + syn_points_gdf['time_sec_sinceOrigin']
+        # record point
+        all_points.append(row.geometry.interpolate(dist_on_seg))
+        all_time.append(t)
+        all_unix.append(unix)
 
-print(syn_points_gdf.time_sec_sinceOrigin.max())
-print(syn_points_gdf.time_sec_sinceOrigin.median()) # 25 minutes
-
-
-syn_points_gdf
-
-#%% save these synthetic trajectories!
-syn_points_gdf.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_raw.parquet')
-
-#%% the first syn point has the same timestamp as the last real one, fix this
-syn_points_gdf['unix'] = syn_points_gdf['unix'] + 1
-syn_points_gdf['time_sec_sinceOrigin'] = syn_points_gdf['time_sec_sinceOrigin'] + 1
-
-syn_points_gdf.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_raw.parquet')
-
-#####################################################################
-#%% FIX TIMESTAMP of last syn point in relation to destination timestamp
-import geopandas as gpd
-syn_points_gdf = gpd.read_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_raw.parquet')
-
-#%% timestamp info linked to odid
-# timestamp lookup
-syntraj_base = gpd.read_parquet(r"D:\paper2\Data\shortestpath_output/cloaked_od_shortestpaths_final_addedKeys_inclSpeed.parquet")
-
-odid_timestamps = syntraj_base[['odid', 'unix_timestamp_origin', 'unix_timestamp_destination']]
-odid_timestamps = odid_timestamps.drop_duplicates()
-odid_timestamps
-
-#%% join timestamps to synthetic trajectories
-syn_points_gdf = syn_points_gdf.merge(odid_timestamps, on = 'odid', how='left')
-syn_points_gdf.head() # unix must be between unix_timestamp_origin and unix_timestamp_destination
+        all_odid.append(odid)
+        all_speed_mps.append(speed)
+        all_speed_source.append(row.speed_source)
 
 
-# unix must be bigger than unix_timestamp_origin
-# unix must be smaller than unix_timestamp_destination
-# could also be the exact same second (or plus/-5) due to GPS errors
-#%% add a colum for difference to origin/origin
-syn_points_gdf['diff_to_unixOrigin'] = syn_points_gdf['unix'] - syn_points_gdf['unix_timestamp_origin']
-syn_points_gdf['diff_to_unixDestination'] = syn_points_gdf['unix_timestamp_destination'] - syn_points_gdf['unix']
+        # tick time
+        t += 1
+        unix += 1
 
-syn_points_gdf.head()
-#%%
-syn_points_gdf.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_raw.parquet')
+# started at 17:10, still running at 8:20 --> running much longer than the distance-driven approach...
+# 194 mins, dones by 20:25
+# did not keep record of odid or uid or speed source
+
+# added track record of odid and speed, other information can be merged back based on odid (such as unix_timetsamp_destination)
+# started around 20:40 on 15th Dec - ran for 206 ,oms
+
+# started again at 15:20 on 16th Dec, after removing duplicates and replacing Nan speeeds
+# much faster, done within 13 minutes
+
+#%% synthetic points are in lists
+print(all_points[0])
+print(all_time[0])
+print(all_unix[0])
+print(all_odid[0])
+print(all_speed_mps[0])
+print(all_speed_source[0])
+#POINT (1763026.4942431191 5909130.701249992)
+#0
+#1597301840
+#1000_1004_20200813_94acb904f246de1999c73b12794cc49bde867245_6576
+#1.9
+#user, season, time of day
 
 #%% 
-first_vals = syn_points_gdf.groupby('odid')['diff_to_unixOrigin'].first()
-all_zero = (first_vals == 0).all()
-all_zero # True --> must shift unix by 1 so that first syn point is not at the same time as last real one
+for i in range(10):
+    print(all_points[i])
+    print(all_time[i]) # one point each second
+    print(all_unix[i])
+    print(all_odid[i])
+    print(all_speed_mps[i])
+    print(all_speed_source[i])
+    print()
+# did not keep record of odid or uid or speed source
 
-#%% flagg issues
-import numpy as np
+#%% turn into a gdf
+import geopandas as gpd
 
-syn_points_gdf['timestamp_issue'] = np.where(
-    syn_points_gdf['diff_to_unixDestination'] < 0,  
-    True,                                           
-    False                                           
+syn_points_gdf_1sec = gpd.GeoDataFrame(
+    {
+        "odid": all_odid,
+        "time_sec_sinceOrigin": all_time,
+        "unix": all_unix,
+        "speed_mps": all_speed_mps,
+        "speed_source": all_speed_source,
+    },
+    geometry=all_points,
+    crs=syntraj_base_nodup.crs
 )
 
+syn_points_gdf_1sec
 
-#%% negative diff_to_unixDestination values are the one where the timestamp of the synthetic trajectory is AFTER the destination timestamp
-ts_issues = syn_points_gdf[syn_points_gdf['timestamp_issue'] == True] #16,124,909 points out of 42,224,557
-print(ts_issues['diff_to_unixDestination'].min()) # -119,298 seconds --> 33 hours, over one day!
-print(ts_issues['diff_to_unixDestination'].median()) #-2309 --> 38 minutes
+
+
+#%%
+syn_points_gdf_1sec['syn_point_id_t'] = syn_points_gdf_1sec['time_sec_sinceOrigin']
+
+#%% export for now
+syn_points_gdf_1sec.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_raw_timeDriven_allEdges.parquet')
+
+
+
+
+
+#####################################################################
+#%%
+import geopandas as gpd
+syn_points_gdf_1sec = gpd.read_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_raw_timeDriven_allEdges.parquet')
+syntraj_base_nodup = gpd.read_parquet(r"D:\paper2\Data\shortestpath_output/cloaked_od_shortestpaths_final_addedKeys_inclSpeed_noDuplicates_allEdgesHaveSpeed.parquet")
+
+#%% look at difference to destination timestamp, is there an overlap? (there shouldn't)
+print(syn_points_gdf_1sec.columns) # has the unix timestamp, want this in relation to the destination timestamp
+print(syntraj_base_nodup.columns)
+# unix must be smaller than unix_timestamp_destination
+# could also be the exact same second (or plus/-5) due to GPS errors
+
+#%% add destination timestamp to df
+import pandas as pd
+
+dest_timestamp_df = syntraj_base_nodup[['odid', 'unix_timestamp_destination']].drop_duplicates()
+syntraj_base_nodup = pd.DataFrame() # to clear up memory
+
+#print(len(syn_points_gdf_1sec))
+#syn_points_gdf_1sec = syn_points_gdf_1sec.merge(syn_points_gdf_1sec, on='odid', how='left')
+#print(len(syn_points_gdf_1sec))
+# too much memory
+# Suppose you want the first speed per odid
+dest_timestamp_df = dest_timestamp_df.groupby('odid')['unix_timestamp_destination'].first()
+syn_points_gdf_1sec['unix_timestamp_destination'] = syn_points_gdf_1sec['odid'].map(dest_timestamp_df)
+syn_points_gdf_1sec.head()
+
+
+#%% add a colum for difference to origin/origin
+syn_points_gdf_1sec['diff_to_unixDestination'] = syn_points_gdf_1sec['unix_timestamp_destination'] - syn_points_gdf_1sec['unix']
+
+# flag the ones that overlap
+import numpy as np
+syn_points_gdf_1sec['timestamp_overlap'] = np.where(syn_points_gdf_1sec['diff_to_unixDestination'] < 0,  True, False)
+syn_points_gdf_1sec.head()
+
+#%%
+syn_points_gdf_1sec.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_raw_timeDriven_allEdges_DestTimetsamps.parquet')
+
+#%% are there any overlaps
+syn_points_gdf_1sec[syn_points_gdf_1sec['timestamp_overlap'] == True] # yes
+#%% by how many seconds?
+print(syn_points_gdf_1sec[syn_points_gdf_1sec['timestamp_overlap'] == True]['diff_to_unixDestination'].min()) # 1,042 seconds
+print(syn_points_gdf_1sec[syn_points_gdf_1sec['timestamp_overlap'] == True]['diff_to_unixDestination'].median()) # 45 seconds
+
+
 
 #%% how are these distributed?
 import matplotlib.pyplot as plt
@@ -2335,44 +2437,41 @@ from matplotlib.ticker import FuncFormatter
 # use ggplot style
 plt.style.use('ggplot')
 
+ts_issues = syn_points_gdf_1sec[syn_points_gdf_1sec['timestamp_overlap'] == True]
+
 # convert values
 vals_sec = ts_issues['diff_to_unixDestination']
-vals_hours = vals_sec / 3600
 vals_minutes = vals_sec / 60
 
 # create figure
 plt.figure(figsize=(10, 6))
 
-# histogram
-plt.hist(vals_hours, bins=50, edgecolor='black')
+# histogram in minutes
+plt.hist(vals_minutes, bins=50, edgecolor='black')
 
-# median line (red dashed)
-median_min = np.median(vals_minutes)
+# median (computed in seconds, plotted in minutes)
+median_sec = np.median(vals_sec)
+median_min = median_sec / 60
+
 plt.axvline(
-    median_min / 60,
+    median_min,
     color='blue',
     linestyle='--',
-    label=f'Median = {median_min:.1f} min'
-)
-
-# 1 hour line (black solid)
-plt.axvline(
-    -1,
-    color='black',
-    linestyle='-',
-    label='1 hour'
+    label=f'Median = {median_sec:.0f} s'
 )
 
 # reverse x-axis
 plt.gca().invert_xaxis()
 
 # axis labels
-plt.xlabel('time past destination (hours)')
+plt.xlabel('time past destination (minutes)')
 plt.ylabel('Count')
-plt.title('Distribution of timestamps exceeding destination', fontsize=16, fontweight='normal', pad=15)
-
-# format y-axis in millions
-plt.gca().yaxis.set_major_formatter(FuncFormatter(lambda y, _: f'{y/1e6:.0f}M'))
+plt.title(
+    'Distribution of timestamps exceeding destination',
+    fontsize=16,
+    fontweight='normal',
+    pad=15
+)
 
 # legend
 plt.legend()
@@ -2382,94 +2481,19 @@ plt.show()
 
 
 
-#%% must look at odis with these timestamp issues
-# number of synthetic trajectories overall
-print(syn_points_gdf.odid.nunique()) # 32,007
-# number of trajectories with timestamp issue
-print(ts_issues.odid.nunique()) # 9,199
 
-
-#%% look ar the full odid
-# flag the full odid
-syn_points_gdf['odid_timestamp_issue'] = np.where(
-    syn_points_gdf['odid'].isin(ts_issues['odid'].unique()), 
-    True,                                                      
-    False                                                      
-)
-
-
-odid_tsIssues = syn_points_gdf[syn_points_gdf['odid_timestamp_issue'] == True]
-odid_tsIssues
-
-# must add length to these
-
-
-#%% look at odid length in meters and seconds
-odid_time = odid_tsIssues.groupby('odid')['diff_to_unixDestination'].first().reset_index()
-print(odid_time.diff_to_unixDestination.min()) # 3 seconds
-print(odid_time.diff_to_unixDestination.median()) # 190
-print(odid_time.diff_to_unixDestination.max()) #33,019
-print(odid_time.diff_to_unixDestination.std()) # 1,646
-
-
-#%% and length
-syntraj_base_tsIssues = syntraj_base[syntraj_base.odid.isin(ts_issues.odid.unique())].copy()
-syntraj_base_tsIssues['odid_length_sec'] = syntraj_base_tsIssues['unix_timestamp_destination'] - syntraj_base_tsIssues['unix_timestamp_origin']
-syntraj_base_tsIssues
-
-#%%
-syntraj_base_tsIssues.to_parquet(r'E:\paper2\Data\debugging/syntraj_base_tsIssues.parquet')
-#%%
-import geopandas as gpd
-syntraj_base_tsIssues = gpd.read_parquet(r'E:\paper2\Data\debugging/syntraj_base_tsIssues.parquet')
-
-#%%
-syntraj_base_tsIssues['length_sum_per_odid'] = syntraj_base_tsIssues.groupby('odid')['length'].transform('sum')
-syntraj_base_tsIssues.head()
-#%% reduced df
-syntraj_base_tsIssues_r = syntraj_base_tsIssues.drop_duplicates(subset=['odid'], keep='first')
-syntraj_base_tsIssues_r = syntraj_base_tsIssues_r[['odid', 'odid_length_sec', 'length_sum_per_odid']]
-syntraj_base_tsIssues_r
-
-#%%
-print(syntraj_base_tsIssues_r.odid_length_sec.min()) # 4 seconds
-print(syntraj_base_tsIssues_r.odid_length_sec.median()) # 191
-print(syntraj_base_tsIssues_r.odid_length_sec.max()) #33,020
-print(syntraj_base_tsIssues_r.odid_length_sec.std()) # 1,646
-
-print('')
-print('length in m')
-print(syntraj_base_tsIssues_r.length_sum_per_odid.min()) # 47
-print(syntraj_base_tsIssues_r.length_sum_per_odid.median()) # 7,566
-print(syntraj_base_tsIssues_r.length_sum_per_odid.max()) # 1,819,086
-print(syntraj_base_tsIssues_r.length_sum_per_odid.std()) # 70,925
-
-#%%
-import matplotlib.pyplot as plt
-plt.style.use('ggplot')
-
-plt.figure(figsize=(8, 6))
-plt.scatter(
-    syntraj_base_tsIssues_r['length_sum_per_odid'] / 1000,  # convert m → km
-    syntraj_base_tsIssues_r['odid_length_sec'] / 3600,      # in hours
-    color='blue',
-    edgecolor='black',
-    alpha=0.4
-)
-plt.xlabel('shortest path length (km)')
-plt.ylabel('gap introduced by cloaking (hours)')
-plt.show()
-
-
-#%% adding length to problematic odids
-odid_tsIssues = odid_tsIssues.merge(syntraj_base_tsIssues_r, on='odid', how='left')
-odid_tsIssues.head()
+#%% try and figure out why these overlaps exist
 
 
 
-#%%
-print(odid_tsIssues.odid_length_sec.median())
-print(odid_tsIssues.length_sum_per_odid.median())
+
+
+
+
+
+
+
+
 
 #%% ok, two scenarios
 # (1) timestamp destination issue: if ~ median/1 hour: shift destination points (which might include synthetic ones after the desination)
@@ -2479,8 +2503,12 @@ print(odid_tsIssues.length_sum_per_odid.median())
 # how many would we split and not fill
 
 
+# only scenario 1 applies, no overlap over 17 minutes
+syn_points_gdf_1sec.diff_to_unixDestination.min() # BECAUSE WE ARE INTERESTED IN THE OVERLAP WHICH IS NEGATIVE
 
 
+#%% shifting trajectories: impacts full tid subid, not just odid --> must fill trajectories first
+syn_points_gdf_1sec.head()
 
 #####################################################################
 #%% (2) downsample  to show randomness
@@ -2497,7 +2525,7 @@ def downsample_group(group):
     return group.sample(frac=random_frac, random_state=None)
 
 d_syn_points_gdf = (
-    syn_points_gdf
+    syn_points_gdf_1sec
     .groupby("odid", group_keys=False)
     .apply(downsample_group)
     .reset_index(drop=True)
@@ -2514,6 +2542,9 @@ d_syn_points_gdf["synpoint_id"] = d_syn_points_gdf.groupby("odid").cumcount() + 
 
 
 d_syn_points_gdf # 6,346,637   points after downsampling
+
+#%%
+d_syn_points_gdf.destination_timestamp_overlap.unique()
 
 #%%
 d_syn_points_gdf.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_downsampled_10to20.parquet')
@@ -2554,6 +2585,11 @@ print(len(traj_cloaked)) #8466318
 #%% export traj to e drive
 traj_mm.to_parquet(r'E:\paper2\Data\trajectories/traj_cloaked_anotated_mapmatched_attributes_updatedMMsuccess.parquet')
 traj_cloaked.to_parquet(r'E:\paper2\Data\trajectories/traj_cloaked_anotated_mapmatched_attributes_updatedMMsuccess_CLOAKED.parquet')
+
+
+
+
+
 
 #%% ran out of ram
 import pandas as pd
@@ -2633,6 +2669,64 @@ traj_filled = pd.concat([traj_cloaked, d_syn_points_gdf], ignore_index=True)
 traj_filled = traj_filled.sort_values(by=['tid_subid', 'point_id_t']).reset_index(drop=True)
 traj_filled.head(30)
 
+
+
+#######################################################################
+#######################################################################
+#%% look for timestamp issues
+traj_filled.destination_timestamp_overlap.unique()
+
+#%% if the subtid has ANY destination_timestamp_overlap true
+traj_filled.columns # tid_subid
+
+#%%
+traj_filled['tid_dest_overlap_any'] = (
+    traj_filled
+    .groupby('tid_subid')['destination_timestamp_overlap']
+    .transform('any')
+)
+
+traj_filled.head()
+
+#%%
+print(traj_filled.tid.nunique())
+p_traj_filled = traj_filled[traj_filled['tid_dest_overlap_any'] == True]
+print(p_traj_filled.tid.nunique()) #5,113
+p_traj_filled.diff_to_unixDestination.max() #78975.0
+
+#%% look at the longest shortest path
+# must find tid_subid attached to odid
+lng_sp_tid = p_traj_filled[p_traj_filled['odid'] == lng_sp.odid.unique()[0]].tid_subid.unique()[0]
+lng_sp_tid_gdf = p_traj_filled[p_traj_filled['tid_subid']==lng_sp_tid]
+lng_sp_tid_gdf.to_parquet('E:\paper2\Data\debugging/filledtraj_example.parquet') 
+
+
+#%%# can't map synthetic points
+print(lng_sp_tid_gdf.geometry) # match_geometry
+lng_sp_tid_gdf.dtypes
+
+#%%
+import webbrowser
+
+m = lng_sp_tid_gdf.explore(
+    column='tid',        # Column to color by
+    cmap='tab20',        # Color map (optional, choose any matplotlib colormap)
+    #legend=True,         # Show legend
+    tooltip=['unix_timestamp'],      # Show on hover
+    tiles='CartoDB positron',  # Basemap style
+    marker_kwds={'radius': 10} # Increase point size
+)
+html_file = "map.html"
+m.save(html_file)
+
+# Open in default web browser
+webbrowser.open_new_tab(html_file) # displaying the synthetic points here works!
+
+#%%
+print(len(lng_sp_tid_gdf)) # not downsampled yet! shouldve downsammpled before merging
+lng_sp_tid_gdf.to_csv(r'\\tsclient\R\Paper2_LinkingTrajectories\fixingStuff\timestamps/tid_filled.csv')
+#######################################################################
+#######################################################################
 
 #%% look at a trajectory I know that got filled
 pd.set_option('display.max_columns', None)
