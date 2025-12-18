@@ -2816,13 +2816,41 @@ tid_sample_overlap_gdf.to_parquet(r'E:\paper2\Data\debugging/filledtraj_overlapS
 tid_sample_overlap_gdf.to_csv(r'\\tsclient\R\Paper2_LinkingTrajectories\fixingStuff\timestamps/sample_tid_overlapissue.csv')
 
 
-#%%
+
+
+
+
+
+
+
+#%% trajectory sample that requires one shift
 import geopandas as gpd
 tid_sample_overlap_gdf = gpd.read_parquet(r'E:\paper2\Data\debugging/filledtraj_overlapSample.parquet')
 
+#%% now look at a trajectory that requries more than one shift
+traj_filled = gpd.read_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/traj_filled_baseline.parquet')
+#%%
+#print(traj_filled.groupby('tid_subid')['odid'].nunique().reset_index(name='unique_odid_count').unique_odid_count.max()) # 78
+#print(traj_filled.groupby('tid_subid')['odid'].nunique().reset_index(name='unique_odid_count').unique_odid_count.median()) # 1
+#print(traj_filled.groupby('tid_subid')['odid'].nunique().reset_index(name='unique_odid_count').unique_odid_count.min()) # 0
+traj_filled.groupby('tid_subid')['odid'] \
+    .nunique() \
+    .reset_index(name='unique_odid_count') \
+    .sort_values('unique_odid_count', ascending=False)
+# this tid has 5 cloaking gaps
+# 20200922_d8e1b548c25df0c24d8d8d493d4e6db0ad25c792_6844 - none need shifting
+# 11 for this one 20200224_a0ac0ba30aa04f38f0dfa6bc8f289fa924f6f543_4628 - two need shifting
+# 20, surely some need shifting 20200304_395f27c5f3520fe7bac57d9bdeb34ae458550223_4847
+#%%
 
 
+##################################################################
 #%% MUST SHIFT TIMESTAMPS - start with one tid
+#tid_sample_overlap_gdf = traj_filled[traj_filled['tid_subid']=='20200224_a0ac0ba30aa04f38f0dfa6bc8f289fa924f6f543_4628'].copy()
+# try multiple tids
+tid_sample_overlap_gdf = traj_filled[traj_filled['tid_subid'].isin(['20200224_a0ac0ba30aa04f38f0dfa6bc8f289fa924f6f543_4628', '20200304_395f27c5f3520fe7bac57d9bdeb34ae458550223_4847'])].copy()
+
+
 # (0) record how many gaps have been filled for the trajectory
 print(tid_sample_overlap_gdf.groupby('tid_subid').odid.nunique()) # not sure yet how and where i would store this information
 
@@ -2843,80 +2871,90 @@ tid_sample_overlap_gdf['timestamp_ok'] = (
     .cummin()
 )
 
-# (2) take not of the seconds to be shifted
-overlap_sec = (
-    tid_sample_overlap_gdf
-    .loc[tid_sample_overlap_gdf['timestamp_ok']]
-    .groupby('tid_subid')['diff_to_unixDestination']
-    .last()
-    .abs() # shift needs to be forwards, not backwards
-)
+# (2) take note of the seconds to be shifted
+# Step 1: Identify negative blocks
+#neg_mask = tid_sample_overlap_gdf['diff_to_unixDestination'] < 0
+#block_id = (neg_mask != neg_mask.shift(fill_value=False)).cumsum()
+#tid_sample_overlap_gdf['block'] = block_id
 
-tid_sample_overlap_gdf['timestamp_shift_inSec'] = (
-    tid_sample_overlap_gdf['tid_subid'].map(overlap_sec)
-    .where(~tid_sample_overlap_gdf['timestamp_ok'])
-)
+# Step 2: Get last negative index of each negative block
+#last_neg_idx_per_block = tid_sample_overlap_gdf[neg_mask].groupby('block').apply(lambda x: x.index[-1])
 
-# shift is 0 instead of nana
-tid_sample_overlap_gdf['timestamp_shift_inSec'] = tid_sample_overlap_gdf['timestamp_shift_inSec'].fillna(0)
+# Step 3: Initialize shift series
+#tid_sample_overlap_gdf['timestamp_shift_inSec'] = 0
+#total_shift = 0
+
+# Step 4: Apply shifts **cumulatively** starting after last negative of each block
+#for idx in sorted(last_neg_idx_per_block):
+#    total_shift += -tid_sample_overlap_gdf.loc[idx, 'diff_to_unixDestination']  # accumulate
+#    tid_sample_overlap_gdf.loc[tid_sample_overlap_gdf.index > idx, 'timestamp_shift_inSec'] = total_shift
+
+# same but vectorised
+# Identify negative blocks
+#neg_mask = tid_sample_overlap_gdf['diff_to_unixDestination'] < 0
+#block_id = (neg_mask != neg_mask.shift(fill_value=False)).cumsum()
+#tid_sample_overlap_gdf['block'] = block_id
+
+# Last negative index per block
+#last_neg_idx = tid_sample_overlap_gdf[neg_mask].groupby('block').apply(lambda x: x.index[-1])
+
+# Create shift series at last negatives (vectorized, but it will apply on that row)
+#shift_series = pd.Series(0, index=tid_sample_overlap_gdf.index)
+#shift_series.loc[last_neg_idx] = -tid_sample_overlap_gdf.loc[last_neg_idx, 'diff_to_unixDestination']
+
+# Cumulative sum
+#cum_shift = shift_series.cumsum()
+
+#fix: shift cumulative values **down by 1 row** to start after last negative
+#tid_sample_overlap_gdf['timestamp_shift_inSec'] = cum_shift.shift(1, fill_value=0)
+
+# use function instead
+def compute_shift(g):
+    # Identify negative blocks within the group
+    neg_mask = g['diff_to_unixDestination'] < 0
+    block_id = (neg_mask != neg_mask.shift(fill_value=False)).cumsum()
+    g['block'] = block_id
+
+    # Last negative per block
+    last_neg_idx = g[neg_mask].groupby('block').apply(lambda x: x.index[-1])
+
+    # Create shift series at last negatives
+    shift_series = pd.Series(0, index=g.index)
+    shift_series.loc[last_neg_idx] = -g.loc[last_neg_idx, 'diff_to_unixDestination']
+
+    # Cumulative sum
+    cum_shift = shift_series.cumsum()
+
+    # Shift down 1 row to apply after last negative
+    g['timestamp_shift_inSec'] = cum_shift.shift(1, fill_value=0)
+    return g
+tid_sample_overlap_gdf = tid_sample_overlap_gdf.groupby('tid_subid', group_keys=False).apply(compute_shift)
+
 
 # (3) shift timestamp
 tid_sample_overlap_gdf['unix_timestamp_final'] = tid_sample_overlap_gdf['unix_timestamp'] + tid_sample_overlap_gdf['timestamp_shift_inSec']
-tid_sample_overlap_gdf['unix_timestamp_shifted'] = tid_sample_overlap_gdf['unix_timestamp_final'] == tid_sample_overlap_gdf['unix_timestamp']
+tid_sample_overlap_gdf['unix_timestamp_shifted'] = tid_sample_overlap_gdf['unix_timestamp_final'] != tid_sample_overlap_gdf['unix_timestamp']
 tid_sample_overlap_gdf.head()
 
-#%%
-tid_sample_overlap_gdf.to_csv(r'\\tsclient\R\Paper2_LinkingTrajectories\fixingStuff\timestamps/sample_tid_overlapissue_4.csv')
+#%% count how many tietsamps have been shifted
+tid_sample_overlap_gdf['unix_timestamp_shifted'].value_counts(normalize=True) * 100
 
-
-
-#%%
-# must know by how many seconds the consecutive points must be shifted
-traj_filled['timestamp_shift'] = traj_filled.groupby('odid')['diff_to_unixDestination'].transform('last')
-traj_filled.head()
-#%% but only keep negative values
-import numpy as  np
-
-traj_filled['timestamp_shift'] = np.where(traj_filled['timestamp_shift'] < 0, 
-                                    traj_filled['timestamp_shift'], 
-                                    np.nan)
-traj_filled['timestamp_shift'].unique()
-
-#%% look at these
-traj_filled[traj_filled['timestamp_shift'].notna()] 
-
-#%% the shift will be positive
-traj_filled['timestamp_shift'] = traj_filled['timestamp_shift'] *-1
-traj_filled[traj_filled['timestamp_shift'].notna()] 
-
-
-#%% shift the impacted trajectories
-# only want the timestamp_shift column to have a value when that row needs a dhift
-# might be easiest to have an extra column with the timestamp of the last synthetic point
-
-# start with one trajectory
-tid_s = traj_filled[traj_filled['timestamp_shift'].notna()].tid_subid.unique()[0]
-# 20190110_47304939bf6162effb1f812959fb20398a098145_64
-# the tid of a a trajectory that has overlap somehwere and needs shifting. work with this tid
-
-overlap_sample_t = traj_filled[traj_filled['tid_subid']==tid_s]
-print(len(overlap_sample_t)) # 134, not too long
-# whish I would manage to display these in qgis...
-overlap_sample_t.head()
-
-#%% now that crs is fixed, try and map these in QGIS
-#gdf = gdf.set_crs(None, allow_override=True)
-#gdf = gdf.set_crs(epsg=2193)
-
-overlap_sample_t.to_parquet(r'E:\paper2\Data\debugging/overlap_sample_t.parquet')
+#%% by how much have the timestamps been shifted on average?
+tid_sample_overlap_gdf.loc[tid_sample_overlap_gdf['timestamp_shift_inSec'] != 0, 'timestamp_shift_inSec'].median()
+ # should each shift only be counted once?
 
 #%%
-gdf_single_geom = overlap_sample_t.set_geometry('match_geometry') # but some are None!!!! how can they be none?
-gdf_single_geom.to_file(
-    r'\\tsclient\R\Paper2_LinkingTrajectories\fixingStuff\timestamps\overlap_sample_t.gpkg', 
-    driver='GPKG'
-)
-#%%
+tid_sample_overlap_gdf.to_csv(r'\\tsclient\R\Paper2_LinkingTrajectories\fixingStuff\timestamps/sample_tid_overlapissue.csv')
+
+
+
+
+
+
+
+
+
+
 
 
 #%% update point_id_t by tid_subid so that we do not have decimals - final step to prevent attacks
