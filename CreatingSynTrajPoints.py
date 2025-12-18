@@ -2506,9 +2506,20 @@ plt.show()
 # only scenario 1 applies, no overlap over 17 minutes
 syn_points_gdf_1sec.diff_to_unixDestination.min() # BECAUSE WE ARE INTERESTED IN THE OVERLAP WHICH IS NEGATIVE
 
+#%% look at gaps between last synthetic and first real point
+print(syn_points_gdf_1sec.diff_to_unixDestination.max()) # 83486
+print(syn_points_gdf_1sec.diff_to_unixDestination.median())# 3163 - 52 minutes before the final
+# for these to be meaningful only the last synthetic trajectory point should be taken into account
+last_points = syn_points_gdf_1sec.groupby('odid').tail(1)
+print(last_points.diff_to_unixDestination.max()) # 83453 - 23 hours
+print(last_points.diff_to_unixDestination.median()) # 2316 - 38 minutes
+
 
 #%% shifting trajectories: impacts full tid subid, not just odid --> must fill trajectories first
 syn_points_gdf_1sec.head()
+
+
+
 
 #####################################################################
 #%% (2) downsample  to show randomness
@@ -2541,10 +2552,10 @@ d_syn_points_gdf.reset_index(inplace=True, drop=True)
 d_syn_points_gdf["synpoint_id"] = d_syn_points_gdf.groupby("odid").cumcount() + 1
 
 
-d_syn_points_gdf # 6,346,637   points after downsampling
-
+d_syn_points_gdf # 515,881 points after downsampling
+# before 3,448,705
 #%%
-d_syn_points_gdf.destination_timestamp_overlap.unique()
+d_syn_points_gdf.timestamp_overlap.unique()
 
 #%%
 d_syn_points_gdf.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_downsampled_10to20.parquet')
@@ -2573,34 +2584,72 @@ traj_mm.head()
 #%%
 traj_mm.columns # 'cloaking' = sensitive --> must be removed
 
+#%% so why does traj_filled have empty geomeotries- oh have not removed unmatched trajectory points?!
+import geopandas as gpd
+print(traj_mm.geometry)
+print(traj_mm.geometry.isna().any())
+
+print(len(traj_mm)) # 13,342,610
+traj_mm.final_is_matched.unique() # unmatched points are still in this df
+
 #%%
-traj_mm[['point_id', 'point_id_t', 'cloaking', 'tid', 'tid_subid']].head()
+print(traj_mm.uid.nunique())
+print(traj_mm.tid_subid.nunique())
+#traj_mm[['point_id', 'point_id_t', 'cloaking', 'tid', 'tid_subid']].head()
 
 
-#%% created a cloaked version
-print(len(traj_mm)) # 13342610
+#%% drop unmatched points
+n_traj_mm = len(traj_mm)
+traj_mm = traj_mm[traj_mm['final_is_matched']==True]
+
+# how many points now?
+print('number of points after unmatched points are removed:', len(traj_mm))
+# how many points have not been map-matched?
+print('number of unmatched points:', n_traj_mm- len(traj_mm))
+# in %
+pct_less = (n_traj_mm - len(traj_mm)) / n_traj_mm * 100
+print(f"{pct_less:.2f}%")
+
+
+# check geometry 
+print(traj_mm.geometry.isna().any())
+
+
+# has number of users in sample changed?
+print(traj_mm.uid.nunique())
+print(traj_mm.tid_subid.nunique())
+
+
+#%% CREATE A CLOAKED VERSION
+print(len(traj_mm)) # 10,653,386
 traj_cloaked = traj_mm[traj_mm['cloaking'] != 'sensitive']
-print(len(traj_cloaked)) #8466318
+
+print('number of points after cloaking:', len(traj_cloaked)) # 6,811,202
+print('number of cloaked points:', len(traj_mm) - len(traj_cloaked))# 3,842,184
+pct_less = (len(traj_mm) - len(traj_cloaked)) / len(traj_mm) * 100
+print(f"{pct_less:.2f}%") # 36.07%
+
+#%%
+# has number of users in sample changed?
+print(traj_cloaked.uid.nunique())
+print(traj_cloaked.tid_subid.nunique())
+
 
 #%% export traj to e drive
-traj_mm.to_parquet(r'E:\paper2\Data\trajectories/traj_cloaked_anotated_mapmatched_attributes_updatedMMsuccess.parquet')
+traj_mm.to_parquet(r'E:\paper2\Data\trajectories/traj_cloaked_anotated_mapmatched_attributes_updatedMMsuccess_mapmatchedOnly.parquet')
 traj_cloaked.to_parquet(r'E:\paper2\Data\trajectories/traj_cloaked_anotated_mapmatched_attributes_updatedMMsuccess_CLOAKED.parquet')
 
 
 
 
-
-
-#%% ran out of ram
-import pandas as pd
-import geopandas as gpd
-
-traj_cloaked = gpd.read_parquet(r'E:\paper2\Data\trajectories/traj_cloaked_anotated_mapmatched_attributes_updatedMMsuccess_CLOAKED.parquet')
-d_syn_points_gdf = gpd.read_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_downsampled_10to20.parquet')
-
+#%% FILL TRAJECTORY
+# prep synthetic points
 #%% can i add an odid column? 
 # odid = point_id_t of origin plus point_id_t of destination plus tid_subid
 # must know origin and destination first
+d_syn_points_gdf.head()
+#%% not sure if odid_timestamp_issue is accurate, so remove
+d_syn_points_gdf = d_syn_points_gdf.drop(columns='odid_timestamp_issue')
 d_syn_points_gdf.head()
 
 #%% get point_id_t, and tid_subid columns
@@ -2611,6 +2660,7 @@ d_syn_points_gdf['orig_point_id_t'] = d_syn_points_gdf['orig_point_id_t'].astype
 d_syn_points_gdf['dest_point_id_t'] = d_syn_points_gdf['dest_point_id_t'].astype(int)
 
 d_syn_points_gdf.head()
+
 
 
 #%% syn point id should be between origin and destination point id
@@ -2637,137 +2687,236 @@ d_syn_points_gdf = d_syn_points_gdf.rename_geometry('match_geometry')
 d_syn_points_gdf.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_downsampled_10to20_point_id_t.parquet')
 
 
+#%%
+d_syn_points_gdf = gpd.read_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_downsampled_10to20_point_id_t.parquet')
+d_syn_points_gdf.geometry # match_geometry
+#%%
+
 #%% check
 o_s = d_syn_points_gdf.odid.unique()[0]
 s_s = d_syn_points_gdf[d_syn_points_gdf['odid']== o_s]
 s_s
 #%%
-tid_s = s_s.tid_subid.unique()[0]
-tid_s
-#%% concat syntethic points with cloaked ones
-# must have same crs 
+
+
+#%% must reflag timestamp_overlap after downsampling, might have removed the overlapping trajectory points
+# actually no, because only the point is flagged, not the full odid/tid
+d_syn_points_gdf.timestamp_overlap.value_counts()
+# 501,191 points do not have an overlap
+# 14,690 points to have an overlap
+
+
+
+
+#%% ran out of ram
+import geopandas as gpd
+
+traj_cloaked = gpd.read_parquet(r'E:\paper2\Data\trajectories/traj_cloaked_anotated_mapmatched_attributes_updatedMMsuccess_CLOAKED.parquet')
+d_syn_points_gdf = gpd.read_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_downsampled_10to20_point_id_t.parquet')
+
+
+#%% concat syntethic points with cloaked ones: FILL TRAJECTORIES
+#%% must have same crs -
 print(traj_cloaked.crs)
 print(d_syn_points_gdf.crs)
 #%%
 traj_cloaked = traj_cloaked.to_crs(2193)
 print(traj_cloaked.crs == d_syn_points_gdf.crs)
 
-#%% columns 
+#%% check if crs are assigned correctly
+print(traj_cloaked.crs)
+print(d_syn_points_gdf.crs)
+
+#%%
+traj_cloaked = traj_cloaked.set_crs(epsg=2193, allow_override=True)
+d_syn_points_gdf = d_syn_points_gdf.set_crs(epsg=2193, allow_override=True)
+print(traj_cloaked.crs)
+print(d_syn_points_gdf.crs)
+
+#%% check the geometry column
+print(traj_cloaked.geometry)
+print(d_syn_points_gdf.geometry)
+# both match_geometry
+
+#%% other columns 
 print(d_syn_points_gdf.columns) # could turn unix into datetime_loc_tz
 print(traj_cloaked.columns)
 
 #%%
+import pandas as pd
 d_syn_points_gdf.rename(columns={'unix': 'unix_timestamp'}, inplace=True) # unix should be unix_timestamp
 # can add this based on unix already datetime_loc_tz
 d_syn_points_gdf['datetime_loc_tz'] = pd.to_datetime(d_syn_points_gdf['unix_timestamp'], unit='s', utc=True).dt.tz_convert('Pacific/Auckland')
 d_syn_points_gdf.head()
 
+#%% reduce columns of traj_cloaked for better clarity
+#print(traj_cloaked.columns)
+cols = ['uid', 'lat_4326', 'lng_4326', 'unix_timestamp', 'datetime_loc_tz', 'tid', 'point_id', 
+    'point_id_t', 'prev_point', 'next_point', 'gap_label', 'tid_subid', 'match_geometry', 'match_roadname']
+traj_cloaked = traj_cloaked[cols].copy()
+print(traj_cloaked.gap_label.unique())
+print(traj_cloaked.crs)
+print(traj_cloaked.geometry)
 
-#%% concat and sort by tid_subid and point_id_t
+traj_cloaked.head()
+
+
+#%% FILL CLOAKED TRAJECTORIES: concat and sort by tid_subid and point_id_t
 import pandas as pd
 traj_filled = pd.concat([traj_cloaked, d_syn_points_gdf], ignore_index=True)
 traj_filled = traj_filled.sort_values(by=['tid_subid', 'point_id_t']).reset_index(drop=True)
-traj_filled.head(30)
+print(traj_filled.crs)
+print(traj_filled.geometry)
+
+pd.set_option('display.max_columns', None)
+traj_filled.head()
+
+#%% export just in case
+traj_filled.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/traj_filled_baseline.parquet')
+
 
 
 
 #######################################################################
 #######################################################################
-#%% look for timestamp issues
-traj_filled.destination_timestamp_overlap.unique()
-
-#%% if the subtid has ANY destination_timestamp_overlap true
-traj_filled.columns # tid_subid
-
-#%%
+#%% if the subtid has ANY timestamp_overlap true - tid_subid
+# add a column: tid needs shifting after synthetic trajectories have been added
 traj_filled['tid_dest_overlap_any'] = (
     traj_filled
-    .groupby('tid_subid')['destination_timestamp_overlap']
+    .groupby('tid_subid')['timestamp_overlap']
     .transform('any')
 )
 
+print(traj_filled['tid_dest_overlap_any'].unique())
 traj_filled.head()
 
+#%% look at tids with overlap
+traj_filled.drop_duplicates('tid_subid')['tid_dest_overlap_any'].value_counts() # 1279 tid have an overlap
+#%% and as %
+traj_filled.drop_duplicates('tid_subid')['tid_dest_overlap_any'].value_counts(dropna=False, normalize=True) * 100
+# 6.67%
+
+
+
+#%% what about the median gap
+last_points = traj_filled.groupby('odid').tail(1)
+print(last_points.diff_to_unixDestination.min()) # max 1,039s overlap = 17 minutes
+print(last_points.diff_to_unixDestination.max()) # max 83,454s psoitive gap to destination = 23h 24min
+print(last_points.diff_to_unixDestination.median())# 2,340.5s positive gap to destination = 39min
+
+
+#%% fix the timestamp of ONE trajectory that shows an overlap after filling
+tid_sample_overlap = traj_filled[traj_filled['tid_dest_overlap_any']==True].tid_subid.unique()[0]
+tid_sample_overlap_gdf = traj_filled[traj_filled['tid_subid'] == tid_sample_overlap]
+print(len(tid_sample_overlap_gdf)) # 128 points total
+tid_sample_overlap_gdf.head()
+
+#%% look at this trajectory in excel and qgis
+tid_sample_overlap_gdf.to_parquet(r'E:\paper2\Data\debugging/filledtraj_overlapSample.parquet')
+tid_sample_overlap_gdf.to_csv(r'\\tsclient\R\Paper2_LinkingTrajectories\fixingStuff\timestamps/sample_tid_overlapissue.csv')
+
+
 #%%
-print(traj_filled.tid.nunique())
-p_traj_filled = traj_filled[traj_filled['tid_dest_overlap_any'] == True]
-print(p_traj_filled.tid.nunique()) #5,113
-p_traj_filled.diff_to_unixDestination.max() #78975.0
-
-#%% look at the longest shortest path
-# must find tid_subid attached to odid
-lng_sp_tid = p_traj_filled[p_traj_filled['odid'] == lng_sp.odid.unique()[0]].tid_subid.unique()[0]
-lng_sp_tid_gdf = p_traj_filled[p_traj_filled['tid_subid']==lng_sp_tid]
-lng_sp_tid_gdf.to_parquet('E:\paper2\Data\debugging/filledtraj_example.parquet') 
+import geopandas as gpd
+tid_sample_overlap_gdf = gpd.read_parquet(r'E:\paper2\Data\debugging/filledtraj_overlapSample.parquet')
 
 
-#%%# can't map synthetic points
-print(lng_sp_tid_gdf.geometry) # match_geometry
-lng_sp_tid_gdf.dtypes
 
-#%%
-import webbrowser
+#%% MUST SHIFT TIMESTAMPS - start with one tid
+# (0) record how many gaps have been filled for the trajectory
+print(tid_sample_overlap_gdf.groupby('tid_subid').odid.nunique()) # not sure yet how and where i would store this information
 
-m = lng_sp_tid_gdf.explore(
-    column='tid',        # Column to color by
-    cmap='tab20',        # Color map (optional, choose any matplotlib colormap)
-    #legend=True,         # Show legend
-    tooltip=['unix_timestamp'],      # Show on hover
-    tiles='CartoDB positron',  # Basemap style
-    marker_kwds={'radius': 10} # Increase point size
+# (1) flag the points that need to be shifted
+# add a column with the prev timestamp - first one per tid is always True
+tid_sample_overlap_gdf['timestamp_ok'] = (
+    tid_sample_overlap_gdf['unix_timestamp']
+    > tid_sample_overlap_gdf.groupby('tid_subid')['unix_timestamp'].shift(1)
+) | tid_sample_overlap_gdf.groupby('tid_subid').cumcount().eq(0) # ensuring the first record per tid is always True
+
+# TRUE means no shift is needed
+# FALSE means we need to shift
+
+# after the first False, all timestamps need to be shifted --> i.e. should be False
+tid_sample_overlap_gdf['timestamp_ok'] = (
+    tid_sample_overlap_gdf
+    .groupby('tid_subid')['timestamp_ok']
+    .cummin()
 )
-html_file = "map.html"
-m.save(html_file)
 
-# Open in default web browser
-webbrowser.open_new_tab(html_file) # displaying the synthetic points here works!
+# (2) take not of the seconds to be shifted
+overlap_sec = (
+    tid_sample_overlap_gdf
+    .loc[tid_sample_overlap_gdf['timestamp_ok']]
+    .groupby('tid_subid')['diff_to_unixDestination']
+    .last()
+    .abs() # shift needs to be forwards, not backwards
+)
 
-#%%
-print(len(lng_sp_tid_gdf)) # not downsampled yet! shouldve downsammpled before merging
-lng_sp_tid_gdf.to_csv(r'\\tsclient\R\Paper2_LinkingTrajectories\fixingStuff\timestamps/tid_filled.csv')
-#######################################################################
-#######################################################################
+tid_sample_overlap_gdf['timestamp_shift_inSec'] = (
+    tid_sample_overlap_gdf['tid_subid'].map(overlap_sec)
+    .where(~tid_sample_overlap_gdf['timestamp_ok'])
+)
 
-#%% look at a trajectory I know that got filled
-pd.set_option('display.max_columns', None)
-pd.set_option('display.max_rows', None)
-tf_s = traj_filled[traj_filled['tid_subid'] == tid_s]
-tf_s[['datetime_loc_tz', 'point_id_t']] # synthetic points sit nicely (apart from decimals in point_id_t)
-# multiple odid for one main traj - ok, means multiple sensitive locations in one trip
+# shift is 0 instead of nana
+tid_sample_overlap_gdf['timestamp_shift_inSec'] = tid_sample_overlap_gdf['timestamp_shift_inSec'].fillna(0)
 
-
-#%%
-traj_filled.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/trajectories_filled_synthetically.parquet')
-
-#%% look at timestamps - 'time to destination'
-# time gap between last synthetic and first real point
-
-# index 11748634 vs 35 / point_id_t 180.91666 vs 189
-# 4:29:53 vs 9:45:12 - that is over 5 hours
-
-# 679.666 vs 684
-# 14:57 vs 15:36
-
-# check timestamps of syn traj in relation to real
-# Check strictly increasing
-is_ordered = traj_filled.groupby('tid_subid')['unix_timestamp'].apply(lambda x: x.is_monotonic_increasing)
-# Show tid_subid that are NOT ordered
-unordered = is_ordered[~is_ordered]
-print(unordered)
-
-
-#%% see if cloaked traj show the same problem
-# Check strictly increasing
-is_ordered = traj_cloaked.groupby('tid_subid')['unix_timestamp'].apply(lambda x: x.is_monotonic_increasing)
-# Show tid_subid that are NOT ordered
-unordered = is_ordered[~is_ordered]
-print(unordered) # none, cloaked ones are ok
-
+# (3) shift timestamp
+tid_sample_overlap_gdf['unix_timestamp_final'] = tid_sample_overlap_gdf['unix_timestamp'] + tid_sample_overlap_gdf['timestamp_shift_inSec']
+tid_sample_overlap_gdf['unix_timestamp_shifted'] = tid_sample_overlap_gdf['unix_timestamp_final'] == tid_sample_overlap_gdf['unix_timestamp']
+tid_sample_overlap_gdf.head()
 
 #%%
+tid_sample_overlap_gdf.to_csv(r'\\tsclient\R\Paper2_LinkingTrajectories\fixingStuff\timestamps/sample_tid_overlapissue_4.csv')
 
 
 
 #%%
+# must know by how many seconds the consecutive points must be shifted
+traj_filled['timestamp_shift'] = traj_filled.groupby('odid')['diff_to_unixDestination'].transform('last')
+traj_filled.head()
+#%% but only keep negative values
+import numpy as  np
+
+traj_filled['timestamp_shift'] = np.where(traj_filled['timestamp_shift'] < 0, 
+                                    traj_filled['timestamp_shift'], 
+                                    np.nan)
+traj_filled['timestamp_shift'].unique()
+
+#%% look at these
+traj_filled[traj_filled['timestamp_shift'].notna()] 
+
+#%% the shift will be positive
+traj_filled['timestamp_shift'] = traj_filled['timestamp_shift'] *-1
+traj_filled[traj_filled['timestamp_shift'].notna()] 
+
+
+#%% shift the impacted trajectories
+# only want the timestamp_shift column to have a value when that row needs a dhift
+# might be easiest to have an extra column with the timestamp of the last synthetic point
+
+# start with one trajectory
+tid_s = traj_filled[traj_filled['timestamp_shift'].notna()].tid_subid.unique()[0]
+# 20190110_47304939bf6162effb1f812959fb20398a098145_64
+# the tid of a a trajectory that has overlap somehwere and needs shifting. work with this tid
+
+overlap_sample_t = traj_filled[traj_filled['tid_subid']==tid_s]
+print(len(overlap_sample_t)) # 134, not too long
+# whish I would manage to display these in qgis...
+overlap_sample_t.head()
+
+#%% now that crs is fixed, try and map these in QGIS
+#gdf = gdf.set_crs(None, allow_override=True)
+#gdf = gdf.set_crs(epsg=2193)
+
+overlap_sample_t.to_parquet(r'E:\paper2\Data\debugging/overlap_sample_t.parquet')
+
+#%%
+gdf_single_geom = overlap_sample_t.set_geometry('match_geometry') # but some are None!!!! how can they be none?
+gdf_single_geom.to_file(
+    r'\\tsclient\R\Paper2_LinkingTrajectories\fixingStuff\timestamps\overlap_sample_t.gpkg', 
+    driver='GPKG'
+)
+#%%
+
 
 #%% update point_id_t by tid_subid so that we do not have decimals - final step to prevent attacks
