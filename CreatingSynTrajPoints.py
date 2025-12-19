@@ -2970,21 +2970,157 @@ tid_sample_overlap_gdf.loc[tid_sample_overlap_gdf['timestamp_shift_inSec'] != 0,
  # should each shift only be counted once?
 
 #%%
-#tid_sample_overlap_gdf.to_csv(r'\\tsclient\R\Paper2_LinkingTrajectories\fixingStuff\timestamps/sample_tid_overlapissue.csv')
-# too large to write to csv
+
 
 #%%
-
 tid_sample_overlap_gdf.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/traj_filled_baseline_ShiftedTimestamps.parquet')
 
 
 
+#%% try and look at a sample with multiple shifts
+import geopandas as gpd
+tid_sample_overlap_gdf = gpd.read_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/traj_filled_baseline_ShiftedTimestamps.parquet')
+#%% # too large to write to csv
+tid_sample_overlap_gdf.head(30000).to_csv(r'\\tsclient\R\Paper2_LinkingTrajectories\fixingStuff\timestamps/sample_tid_overlapissue.csv')
+#tid_sample_overlap_gdf
 
 
 
 
 
+#%% fix duplicate timestamps after shift
+# we introduced a timestamp shift purely based on the timestamp overlap between the last synthetic and the next raw point
+# therefore, the first shifted timestamp has the same timestamp as the last synthetic point
+# decided to remove the last synthetic point to ensure there is a temporal gap between the two
 
+# IF they have the same timestamp (some don’t because the destination is not I the sample anymore for whatever reason)
+
+# conditions to delete synthetic point:
+# (a) current row is negative
+#neg = tid_sample_overlap_gdf['diff_to_unixDestination'] < 0
+
+# (b) Next-row values within each tid_subid
+#next_diff = tid_sample_overlap_gdf.groupby('tid_subid')['diff_to_unixDestination'].shift(-1)
+#next_ts   = tid_sample_overlap_gdf.groupby('tid_subid')['unix_timestamp_final'].shift(-1)
+
+# (c) last negative per block (i.e., last synthetic point that is causing the overlap) & timestamp is the same (sometimes the next real timestamp is not the one used to caluclate the shift) 
+#delete_mask = (
+#    neg &
+#    next_diff.isna() &
+#    (tid_sample_overlap_gdf['unix_timestamp_final'] == next_ts)
+#)
+
+# now drop these synthetic points
+#tid_sample_overlap_gdf = tid_sample_overlap_gdf.loc[~delete_mask].copy()
+
+
+#%% instead of dropping the synthetic point, dry and figure out the time gap needed based on speed
+# wanted: difference in seconds to next point
+# given: speed and distance between points
+
+import numpy as np
+
+#make sure calculations are in meters
+print(tid_sample_overlap_gdf.crs)
+
+# prep: identify last negative row
+neg = tid_sample_overlap_gdf['diff_to_unixDestination'] < 0
+next_diff = tid_sample_overlap_gdf.groupby('tid_subid')['diff_to_unixDestination'].shift(-1)
+last_negative = neg & next_diff.isna()
+
+
+
+# (a) calculate distance between last negtaive point and next real point
+# Geometry of next point
+#next_geom = tid_sample_overlap_gdf.groupby('tid_subid').geometry.shift(-1)\
+# Distance in metres
+#tid_sample_overlap_gdf['dist_to_next_m'] = tid_sample_overlap_gdf.geometry.distance(next_geom)
+
+next_geom = (
+    tid_sample_overlap_gdf
+    .groupby('tid_subid')['match_geometry']
+    .shift(-1)
+)
+
+tid_sample_overlap_gdf['dist_to_next_m'] = (
+    tid_sample_overlap_gdf['match_geometry']
+    .distance(next_geom)
+) # calculates distances for all. Not needed. only interested in the distance between the last negative point and the next real one
+
+
+
+
+# (b) look at the speed of the last negative point
+# and figure out how many seconds are inbetween the two points
+
+tid_sample_overlap_gdf['overlap_time_gap_sec'] = np.nan
+# Guard against zero / missing speeds
+valid = last_negative & tid_sample_overlap_gdf['speed_mps'].gt(0)
+tid_sample_overlap_gdf.loc[valid, 'overlap_time_gap_sec'] = (
+    tid_sample_overlap_gdf.loc[valid, 'dist_to_next_m']
+    / tid_sample_overlap_gdf.loc[valid, 'speed_mps']
+)
+
+# (c) some quality control
+# Reject pathological cases
+tid_sample_overlap_gdf.loc[tid_sample_overlap_gdf['overlap_time_gap_sec'] <= 0, 'overlap_time_gap_sec'] = np.nan
+tid_sample_overlap_gdf.loc[tid_sample_overlap_gdf['overlap_time_gap_sec'] > 86400, 'overlap_time_gap_sec'] = np.nan  # >24hrs
+
+#%% look at df before shifting timestamps
+print(tid_sample_overlap_gdf['overlap_time_gap_sec'].unique())
+tid_sample_overlap_gdf.head()
+
+#%% tidy up the overlap_time_gap_sec columns
+# want this rounded to the nearest full second
+# must replace nan with 0
+tid_sample_overlap_gdf['overlap_time_gap_sec'] = (
+    tid_sample_overlap_gdf['overlap_time_gap_sec']
+        .fillna(0)
+        .round(0)
+        .astype(int)
+)
+
+print(tid_sample_overlap_gdf['overlap_time_gap_sec'].unique()) # maximum introduced gap (according to speed) is 1437
+# 1437 seconds are 24 minutes
+# thats based on a combination of speed and distance.
+#%% look at those bigger gaps, bigger than a minute 
+biggaps_df = tid_sample_overlap_gdf[tid_sample_overlap_gdf['overlap_time_gap_sec'] > 60]
+
+# pretty long distances
+# why are there distances up to 1km? must have been a lot of downsampling?
+print(biggaps_df.dist_to_next_m.min()) # 142m
+print(biggaps_df.dist_to_next_m.median()) # 222 m
+print(biggaps_df.dist_to_next_m.max()) # 1084m
+
+# all normal speeds
+print(biggaps_df.speed_mps.min()) #1.56 ms --> 6kmh
+print(biggaps_df.speed_mps.median())#2.285 ms --> 8kmh
+print(biggaps_df.speed_mps.max())#7.55ms --> 27km/h
+
+biggaps_df[['overlap_time_gap_sec', 'dist_to_next_m', 'speed_mps']]
+
+# manually checked calcualtions, they make sense.
+# i.e., the calculated gap in seconds is 1437. distance between points is 10847, speed given as 7.5ms. 
+# 10847m/1437s is 7.55m/s (or 27km/h, a reasonable speed)
+
+#%% is the overlap_time_gap_sec in the correct row? i.e., the row of the raw point, not the row of the synthetic one
+# overlap_time_gap_sec is in the row of the synthetic value, must be shifted one down
+tid_sample_overlap_gdf['overlap_time_gap_sec'] = (
+    tid_sample_overlap_gdf['overlap_time_gap_sec'].shift(1, fill_value=0)
+)
+
+#%% (d) update shifting the points
+# update timestamp_shift_inSec with overlap_time_gap_sec value
+tid_sample_overlap_gdf['unix_timestamp_final'] = tid_sample_overlap_gdf['unix_timestamp'] + tid_sample_overlap_gdf['timestamp_shift_inSec'] + tid_sample_overlap_gdf['overlap_time_gap_sec']
+
+#%% this should work, look at csv
+tid_sample_overlap_gdf.head(30000).to_csv(r'\\tsclient\R\Paper2_LinkingTrajectories\fixingStuff\timestamps/sample_tid_overlapissue.csv')
+
+#%% ideally, unix_timestamp_destination and diff_to_unixDestination need to be updated, one point is incorrect
+tid_sample_overlap_gdf.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/traj_filled_baseline_ShiftedTimestamps_gapAware.parquet')
+
+#%% WHY DO SOME POINT_ID_T NOT HAVE VALUES? DOES THAT MEAN WE HAVE LOST SYNTHETIC POINTS?
 
 
 #%% update point_id_t by tid_subid so that we do not have decimals - final step to prevent attacks
+# and ADD UID FOR SYNTHETIC POINTS!!!
