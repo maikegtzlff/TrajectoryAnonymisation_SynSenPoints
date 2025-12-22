@@ -2260,12 +2260,50 @@ syntraj_base_nodup.speed_source.value_counts()
 syntraj_base_nodup.to_parquet(r"D:\paper2\Data\shortestpath_output/cloaked_od_shortestpaths_final_addedKeys_inclSpeed_noDuplicates_allEdgesHaveSpeed.parquet")
 
 
+#%% IMPORTANT GEOMETRY CHECK
+#%% direction of edge travelled along shortest path is different to direction of edge recorded in geometry of edges df
+syntraj_base_nodup['edge_u_v'] = (
+    syntraj_base_nodup['id'].astype(str) + '_' +
+    syntraj_base_nodup['u'].astype(str) + '_' +
+    syntraj_base_nodup['v'].astype(str)
+)
+#%% now load edges df
+edges_gdf = gpd.read_parquet(r'D:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched\OriginDestination_CloakingAreas\NetworkShortestPath\edges.parquet')
+edges_gdf['edge_u_v'] = (
+    edges_gdf['id'].astype(str) + '_' +
+    edges_gdf['u'].astype(str) + '_' +
+    edges_gdf['v'].astype(str)
+)
+
+edges_gdf_uv = edges_gdf[['edge_u_v']].copy()
+edges_gdf_uv['edge_orientation'] = True
+edges_gdf_uv.head()
+
+#%% add this to trajectory sample to spot edges that need reversing
+syntraj_base_nodup = syntraj_base_nodup.merge(edges_gdf_uv, on='edge_u_v', how='left')
+print(syntraj_base_nodup['edge_orientation'].unique()) # True when True, Nan when reversing is required
+syntraj_base_nodup.head()
+
+
+
+#%% now reverse edge orientation if needed, i.e., if edge_orientation is nan
+from shapely.geometry import LineString
+import numpy as np
+
+syntraj_base_nodup['geometry'] = syntraj_base_nodup['geometry'].where(
+    syntraj_base_nodup['edge_orientation'].notna(),  # keep original if not NaN
+    syntraj_base_nodup['geometry'].apply(lambda geom: LineString(geom.coords[::-1]))  # reverse if NaN
+)
+
+
 
 
 #%%
 ###################################
 # TIME-DRIVEN APPROACH
 ###################################
+syn_sinterval = 1
+
 all_points = []
 all_time = []
 all_unix = []
@@ -2274,38 +2312,40 @@ all_odid = []
 all_speed_mps = []
 all_speed_source = []
 
-syn_sinterval  = 1
+all_u = []
+all_v = []
+all_edge_id = []
 
 for odid, segs in syntraj_base_nodup.groupby('odid'):
     segs = segs.reset_index(drop=True)
 
-    t = 1 # first record should be after one second, not the same time as the origin timestamp
-    unix = segs.loc[0, 'unix_timestamp_origin'] + 1 # start unix timestamp one second after origin timestamp
+    # cumulative segment positions
+    segs['cum_start'] = segs.length_m.cumsum().shift(fill_value=0)
+    segs['cum_end']   = segs.cum_start + segs.length_m
 
-    seg_idx = 0
-    dist_on_seg = 0
+    cum_dist = 0.0
+    t = 1
+    unix = segs.loc[0, 'unix_timestamp_origin'] + 1
 
-    while seg_idx < len(segs):
-        row = segs.loc[seg_idx]
+    while cum_dist < segs.cum_end.iloc[-1]:
+
+        # segment used for this second
+        row = segs.loc[
+            (segs.cum_start <= cum_dist) & (cum_dist < segs.cum_end)
+        ].iloc[0]
+
         speed = row.median_speed_ms
-        step = speed * syn_sinterval  # distance this second
 
-        # move forward
-        dist_on_seg += step
+        # advance distance
+        cum_dist += speed * syn_sinterval
 
-        # advance segments if needed
-        while dist_on_seg > row.length_m:
-            dist_on_seg -= row.length_m # leftover handling
-            seg_idx += 1
-            if seg_idx >= len(segs):
-                break
-            row = segs.loc[seg_idx]
+        # project onto segment
+        dist_on_seg = cum_dist - row.cum_start
+        frac = dist_on_seg / row.length_m
+        frac = min(max(frac, 0.0), 1.0)
 
-        if seg_idx >= len(segs):
-            break
-
-        # record point
-        all_points.append(row.geometry.interpolate(dist_on_seg))
+        # record spatial + attributes
+        all_points.append(row.geometry.interpolate(frac, normalized=True))
         all_time.append(t)
         all_unix.append(unix)
 
@@ -2313,36 +2353,17 @@ for odid, segs in syntraj_base_nodup.groupby('odid'):
         all_speed_mps.append(speed)
         all_speed_source.append(row.speed_source)
 
+        all_u.append(row.u)
+        all_v.append(row.v)
+        all_edge_id.append(row.id)
 
         # tick time
         t += 1
         unix += 1
 
-# started at 17:10, still running at 8:20 --> running much longer than the distance-driven approach...
-# 194 mins, dones by 20:25
-# did not keep record of odid or uid or speed source
-
-# added track record of odid and speed, other information can be merged back based on odid (such as unix_timetsamp_destination)
-# started around 20:40 on 15th Dec - ran for 206 ,oms
-
-# started again at 15:20 on 16th Dec, after removing duplicates and replacing Nan speeeds
-# much faster, done within 13 minutes
+# started at 20:37 on 22nd Ded after reversing the geometry orientation where needed
 
 #%% synthetic points are in lists
-print(all_points[0])
-print(all_time[0])
-print(all_unix[0])
-print(all_odid[0])
-print(all_speed_mps[0])
-print(all_speed_source[0])
-#POINT (1763026.4942431191 5909130.701249992)
-#0
-#1597301840
-#1000_1004_20200813_94acb904f246de1999c73b12794cc49bde867245_6576
-#1.9
-#user, season, time of day
-
-#%% 
 for i in range(10):
     print(all_points[i])
     print(all_time[i]) # one point each second
@@ -2350,8 +2371,9 @@ for i in range(10):
     print(all_odid[i])
     print(all_speed_mps[i])
     print(all_speed_source[i])
+    print(all_edge_id[i])
     print()
-# did not keep record of odid or uid or speed source
+# did not keep record of uid - can get this inform form odid
 
 #%% turn into a gdf
 import geopandas as gpd
@@ -2363,6 +2385,9 @@ syn_points_gdf_1sec = gpd.GeoDataFrame(
         "unix": all_unix,
         "speed_mps": all_speed_mps,
         "speed_source": all_speed_source,
+        "edge_id" : all_edge_id,
+        "u": all_u,
+        "v": all_v,
     },
     geometry=all_points,
     crs=syntraj_base_nodup.crs
@@ -3122,5 +3147,12 @@ tid_sample_overlap_gdf.to_parquet(r'E:\paper2\Data\shortestpath_output\synthetic
 #%% WHY DO SOME POINT_ID_T NOT HAVE VALUES? DOES THAT MEAN WE HAVE LOST SYNTHETIC POINTS?
 
 
+
+#%% MUST STOP SYNTHTETIC TRAJCTORIES FROM "JUMPING"
+# look at order and direction of shortest path segments
+# are jumps also present in the distance-based version of interpolating points onto the shortest path?
+
 #%% update point_id_t by tid_subid so that we do not have decimals - final step to prevent attacks
 # and ADD UID FOR SYNTHETIC POINTS!!!
+
+#%% start evaluation - calculate metrics for raw, cloaked, and filled (aka realease) versions of trajectory sample
