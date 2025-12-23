@@ -2261,6 +2261,9 @@ syntraj_base_nodup.to_parquet(r"D:\paper2\Data\shortestpath_output/cloaked_od_sh
 
 
 #%% IMPORTANT GEOMETRY CHECK
+import geopandas as gpd
+syntraj_base_nodup = gpd.read_parquet(r"D:\paper2\Data\shortestpath_output/cloaked_od_shortestpaths_final_addedKeys_inclSpeed_noDuplicates_allEdgesHaveSpeed.parquet")
+
 #%% direction of edge travelled along shortest path is different to direction of edge recorded in geometry of edges df
 syntraj_base_nodup['edge_u_v'] = (
     syntraj_base_nodup['id'].astype(str) + '_' +
@@ -2296,7 +2299,31 @@ syntraj_base_nodup['geometry'] = syntraj_base_nodup['geometry'].where(
 )
 
 
+#%% must change km/h to m/s for speed limit speeds
+print(syntraj_base_nodup[syntraj_base_nodup['speed_source']=='speed limit'].median_speed_ms.min())
+print(syntraj_base_nodup[syntraj_base_nodup['speed_source']=='speed limit'].median_speed_ms.max()) # 100, must be km/h
+print(syntraj_base_nodup[syntraj_base_nodup['speed_source']=='speed limit'].median_speed_ms.median())
 
+#%%
+syntraj_base_nodup.loc[
+    syntraj_base_nodup['speed_source'] == 'speed limit',
+    'median_speed_ms'
+] = (
+    syntraj_base_nodup.loc[
+        syntraj_base_nodup['speed_source'] == 'speed limit',
+        'median_speed_ms'
+    ] / 3.6
+)
+
+syntraj_base_nodup['median_speed_ms'] = syntraj_base_nodup['median_speed_ms'].round(2)
+
+# all 'speed limit' values now <= typical highway speeds in m/s (~33 m/s)
+syntraj_base_nodup.loc[syntraj_base_nodup['speed_source'] == 'speed limit', 'median_speed_ms'].describe()
+
+#%%
+syntraj_base_nodup
+#%%
+syntraj_base_nodup.to_parquet(r"D:\paper2\Data\shortestpath_output/cloaked_od_shortestpaths_final_addedKeys_inclSpeed_noDuplicates_allEdgesHaveSpeed_metersPerSecond_GeometryOriented.parquet")
 
 #%%
 ###################################
@@ -2315,6 +2342,9 @@ all_speed_source = []
 all_u = []
 all_v = []
 all_edge_id = []
+
+all_uid = []
+all_unix_dest = []
 
 # would be good to keep info on unix_timestamp_destination
 for odid, segs in syntraj_base_nodup.groupby('odid'):
@@ -2354,9 +2384,13 @@ for odid, segs in syntraj_base_nodup.groupby('odid'):
         all_speed_mps.append(speed)
         all_speed_source.append(row.speed_source)
 
-        all_u.append(row.u)
-        all_v.append(row.v)
-        all_edge_id.append(row.id)
+        # needed these for debugging only
+        #all_u.append(row.u)
+        #all_v.append(row.v)
+        #all_edge_id.append(row.id)
+
+        all_uid.append(row.uid)  
+        all_unix_dest.append(row.unix_timestamp_destination)
 
         # tick time
         t += 1
@@ -2365,17 +2399,19 @@ for odid, segs in syntraj_base_nodup.groupby('odid'):
 # started at 20:37 on 22nd Ded after reversing the geometry orientation where needed
 # 64 min
 
+# started afain at 14:25 on 23rd Feb because speed limit values were in km/h not m/s
+
 #%% synthetic points are in lists
-for i in range(10):
+for i in range(5):
     print(all_points[i])
     print(all_time[i]) # one point each second
     print(all_unix[i])
     print(all_odid[i])
     print(all_speed_mps[i])
     print(all_speed_source[i])
-    print(all_edge_id[i])
+    print(all_uid[i])
+    print(all_unix_dest[i])
     print()
-# did not keep record of uid - can get this inform form odid
 
 #%% turn into a gdf
 import geopandas as gpd
@@ -2383,63 +2419,28 @@ import geopandas as gpd
 syn_points_gdf_1sec = gpd.GeoDataFrame(
     {
         "odid": all_odid,
+        "uid": all_uid,
         "time_sec_sinceOrigin": all_time,
         "unix": all_unix,
         "speed_mps": all_speed_mps,
         "speed_source": all_speed_source,
-        "edge_id" : all_edge_id,
-        "u": all_u,
-        "v": all_v,
+        "unix_timestamp_destination": all_unix_dest,
+        #"edge_id" : all_edge_id,
+        #"u": all_u,
+        #"v": all_v,
     },
     geometry=all_points,
     crs=syntraj_base_nodup.crs
 )
 
+syn_points_gdf_1sec['syn_point_id_t'] = syn_points_gdf_1sec['time_sec_sinceOrigin']
 syn_points_gdf_1sec
 
 
 
-#%%
-syn_points_gdf_1sec['syn_point_id_t'] = syn_points_gdf_1sec['time_sec_sinceOrigin']
 
 #%% export for now
-syn_points_gdf_1sec.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_raw_timeDriven_allEdges_CorrectDirection.parquet')
-
-
-
-
-
-#####################################################################
-#%%
-import geopandas as gpd
-syn_points_gdf_1sec = gpd.read_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_raw_timeDriven_allEdges_CorrectDirection.parquet')
-syntraj_base_nodup = gpd.read_parquet(r"D:\paper2\Data\shortestpath_output/cloaked_od_shortestpaths_final_addedKeys_inclSpeed_noDuplicates_allEdgesHaveSpeed.parquet")
-
-#%% look at difference to destination timestamp, is there an overlap? (there shouldn't)
-print(syn_points_gdf_1sec.columns) # has the unix timestamp, want this in relation to the destination timestamp
-print(syntraj_base_nodup.columns)
-# unix must be smaller than unix_timestamp_destination
-# BUT destination is not always the one recroded in odid. sometimes it is a later point
-# could have also kept destination information in code above, just like info on u and v
-# could also be the exact same second (or plus/-5) due to GPS errors
-# could also get destination timestamp based on odid destination point id
-
-#%% add destination timestamp to df
-# FIX DESTINATION TIMESTAMP
-import pandas as pd
-
-dest_timestamp_df = syntraj_base_nodup[['odid', 'unix_timestamp_destination']].drop_duplicates()
-syntraj_base_nodup = pd.DataFrame() # to clear up memory
-
-#print(len(syn_points_gdf_1sec))
-#syn_points_gdf_1sec = syn_points_gdf_1sec.merge(syn_points_gdf_1sec, on='odid', how='left')
-#print(len(syn_points_gdf_1sec))
-# too much memory
-# keep the first speed per odid, as speed is constant across odid
-dest_timestamp_df = dest_timestamp_df.groupby('odid')['unix_timestamp_destination'].first()
-syn_points_gdf_1sec['unix_timestamp_destination'] = syn_points_gdf_1sec['odid'].map(dest_timestamp_df)
-syn_points_gdf_1sec.head()
-
+syn_points_gdf_1sec.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_raw_timeDriven_allEdges_CorrectDirection_MetersPerSecond.parquet')
 
 #%% add a colum for difference to origin/origin
 syn_points_gdf_1sec['diff_to_unixDestination'] = syn_points_gdf_1sec['unix_timestamp_destination'] - syn_points_gdf_1sec['unix']
@@ -2450,12 +2451,12 @@ syn_points_gdf_1sec['timestamp_overlap'] = np.where(syn_points_gdf_1sec['diff_to
 syn_points_gdf_1sec.head()
 
 #%%
-syn_points_gdf_1sec.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_raw_timeDriven_allEdges_CorrectDirection_DestTimetsamps.parquet')
+syn_points_gdf_1sec.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_raw_timeDriven_allEdges_CorrectDirection_DestTimetsamps_MetersPerSecond.parquet')
 
 #%% are there any overlaps
 syn_points_gdf_1sec[syn_points_gdf_1sec['timestamp_overlap'] == True] # yes
 #%% by how many seconds?
-print(syn_points_gdf_1sec[syn_points_gdf_1sec['timestamp_overlap'] == True]['diff_to_unixDestination'].min()) # 1,042 seconds
+print(syn_points_gdf_1sec[syn_points_gdf_1sec['timestamp_overlap'] == True]['diff_to_unixDestination'].min()) # 1,047 seconds
 print(syn_points_gdf_1sec[syn_points_gdf_1sec['timestamp_overlap'] == True]['diff_to_unixDestination'].median()) # 45 seconds
 
 
@@ -2527,20 +2528,14 @@ syn_points_gdf_1sec.diff_to_unixDestination.min() # BECAUSE WE ARE INTERESTED IN
 
 #%% look at gaps between last synthetic and first real point
 print(syn_points_gdf_1sec.diff_to_unixDestination.max()) # 83486
-print(syn_points_gdf_1sec.diff_to_unixDestination.median())# 3156 -  minutes before the final
+print(syn_points_gdf_1sec.diff_to_unixDestination.median())# 3158 -  minutes before the final
 # for these to be meaningful only the last synthetic trajectory point should be taken into account
 last_points = syn_points_gdf_1sec.groupby('odid').tail(1)
 print(last_points.diff_to_unixDestination.max()) # 83452 - 23 hours
-print(last_points.diff_to_unixDestination.median()) # 2314 -  minutes
+print(last_points.diff_to_unixDestination.median()) # 2313 -  minutes
 
 
 #%% shifting trajectories: impacts full tid subid, not just odid --> must fill trajectories first
-syn_points_gdf_1sec.head()
-
-
-
-
-#####################################################################
 #%% (2) downsample  to show randomness
 import random
 import pandas as pd
@@ -2571,7 +2566,7 @@ d_syn_points_gdf.reset_index(inplace=True, drop=True)
 d_syn_points_gdf["synpoint_id"] = d_syn_points_gdf.groupby("odid").cumcount() + 1
 
 
-d_syn_points_gdf # 522,241  points after downsampling
+d_syn_points_gdf # 522,739  points after downsampling
 # before 3,481,161
 #%%
 d_syn_points_gdf.timestamp_overlap.unique()
@@ -2582,13 +2577,9 @@ d_syn_points_gdf.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPo
 
 #%% explore synthetic trajectories
 import geopandas as gpd
-
 d_syn_points_gdf = gpd.read_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_downsampled_10to20.parquet')
 d_syn_points_gdf.head()
 # technicallty do not need the time_sec_sinceOrigin column anymore
-
-
-
 
 
 #%% (3) must join syn traj to cloaked traj
@@ -2664,7 +2655,7 @@ traj_cloaked.to_parquet(r'E:\paper2\Data\trajectories/traj_cloaked_anotated_mapm
 #%% FILL TRAJECTORY
 import geopandas as gpd
 traj_cloaked = gpd.read_parquet(r'E:\paper2\Data\trajectories/traj_cloaked_anotated_mapmatched_attributes_updatedMMsuccess_CLOAKED.parquet')
-d_syn_points_gdf = gpd.read_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_downsampled_10to20.parquet')
+#d_syn_points_gdf = gpd.read_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/syn_points_downsampled_10to20.parquet')
 
 #%% prep synthetic points
 # can i add an odid column? 
@@ -2830,9 +2821,9 @@ traj_filled.drop_duplicates('tid_subid')['tid_dest_overlap_any'].value_counts(dr
 
 #%% what about the median gap
 last_points = traj_filled.groupby('odid').tail(1)
-print(last_points.diff_to_unixDestination.min()) # max 1,041s overlap = 17 minutes
-print(last_points.diff_to_unixDestination.max()) # max 83,456s psoitive gap to destination = 23h 24min
-print(last_points.diff_to_unixDestination.median())# 2,3339s positive gap to destination = 39min
+print(last_points.diff_to_unixDestination.min()) # max 1,036s overlap = 17 minutes
+print(last_points.diff_to_unixDestination.max()) # max 83,457s psoitive gap to destination = 23h 24min
+print(last_points.diff_to_unixDestination.median())# 2,332s positive gap to destination = 39min
 
 
 #%% fix the timestamp of ONE trajectory that shows an overlap after filling
@@ -2841,21 +2832,8 @@ tid_sample_overlap_gdf = traj_filled[traj_filled['tid_subid'] == tid_sample_over
 print(len(tid_sample_overlap_gdf)) # 128 points total
 tid_sample_overlap_gdf.head()
 
-#%% look at this trajectory in excel and qgis
-tid_sample_overlap_gdf.to_parquet(r'E:\paper2\Data\debugging/filledtraj_overlapSample.parquet')
-tid_sample_overlap_gdf.to_csv(r'\\tsclient\R\Paper2_LinkingTrajectories\fixingStuff\timestamps/sample_tid_overlapissue.csv')
 
 
-
-
-
-
-
-
-
-#%% trajectory sample that requires one shift
-import geopandas as gpd
-tid_sample_overlap_gdf = gpd.read_parquet(r'E:\paper2\Data\debugging/filledtraj_overlapSample.parquet')
 
 #%% now look at a trajectory that requries more than one shift
 traj_filled = gpd.read_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/traj_filled_baseline.parquet')
@@ -2881,23 +2859,22 @@ traj_filled.groupby('tid_subid')['odid'] \
 #tid_sample_overlap_gdf = traj_filled[traj_filled['tid_subid'].isin(['20200224_a0ac0ba30aa04f38f0dfa6bc8f289fa924f6f543_4628', '20200304_395f27c5f3520fe7bac57d9bdeb34ae458550223_4847'])].copy()
 #run on all
 
-tid_sample_overlap_gdf = traj_filled.copy()
 # (0) record how many gaps have been filled for the trajectory
 #print(tid_sample_overlap_gdf.groupby('tid_subid').odid.nunique()) # not sure yet how and where i would store this information
 
 # (1) flag the points that need to be shifted
 # add a column with the prev timestamp - first one per tid is always True
-tid_sample_overlap_gdf['timestamp_ok'] = (
-    tid_sample_overlap_gdf['unix_timestamp']
-    > tid_sample_overlap_gdf.groupby('tid_subid')['unix_timestamp'].shift(1)
-) | tid_sample_overlap_gdf.groupby('tid_subid').cumcount().eq(0) # ensuring the first record per tid is always True
+traj_filled['timestamp_ok'] = (
+    traj_filled['unix_timestamp']
+    > traj_filled.groupby('tid_subid')['unix_timestamp'].shift(1)
+) | traj_filled.groupby('tid_subid').cumcount().eq(0) # ensuring the first record per tid is always True
 
 # TRUE means no shift is needed
 # FALSE means we need to shift
 
 # after the first False, all timestamps need to be shifted --> i.e. should be False
-tid_sample_overlap_gdf['timestamp_ok'] = (
-    tid_sample_overlap_gdf
+traj_filled['timestamp_ok'] = (
+    traj_filled
     .groupby('tid_subid')['timestamp_ok']
     .cummin()
 )
@@ -2983,37 +2960,26 @@ def compute_shift(g):
     return g
 
 # Apply by group
-tid_sample_overlap_gdf = tid_sample_overlap_gdf.groupby('tid_subid', group_keys=False).apply(compute_shift)
+traj_filled = traj_filled.groupby('tid_subid', group_keys=False).apply(compute_shift)
 
 
 
 # (3) shift timestamp
-tid_sample_overlap_gdf['unix_timestamp_final'] = tid_sample_overlap_gdf['unix_timestamp'] + tid_sample_overlap_gdf['timestamp_shift_inSec']
-tid_sample_overlap_gdf['unix_timestamp_shifted'] = tid_sample_overlap_gdf['unix_timestamp_final'] != tid_sample_overlap_gdf['unix_timestamp']
-tid_sample_overlap_gdf.head()
+traj_filled['unix_timestamp_final'] = traj_filled['unix_timestamp'] + traj_filled['timestamp_shift_inSec']
+traj_filled['unix_timestamp_shifted'] = traj_filled['unix_timestamp_final'] != traj_filled['unix_timestamp']
+traj_filled.head()
 
 #%% count how many tietsamps have been shifted
-tid_sample_overlap_gdf['unix_timestamp_shifted'].value_counts(normalize=True) * 100
+traj_filled['unix_timestamp_shifted'].value_counts(normalize=True) * 100
 
 #%% by how much have the timestamps been shifted on average?
-tid_sample_overlap_gdf.loc[tid_sample_overlap_gdf['timestamp_shift_inSec'] != 0, 'timestamp_shift_inSec'].median()
+traj_filled.loc[traj_filled['timestamp_shift_inSec'] != 0, 'timestamp_shift_inSec'].median()
  # should each shift only be counted once?
 
 
 
 #%%
-tid_sample_overlap_gdf.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/traj_filled_baseline_ShiftedTimestamps.parquet')
-
-
-
-#%% try and look at a sample with multiple shifts
-import geopandas as gpd
-tid_sample_overlap_gdf = gpd.read_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/traj_filled_baseline_ShiftedTimestamps.parquet')
-#%% # too large to write to csv
-tid_sample_overlap_gdf.head(30000).to_csv(r'\\tsclient\R\Paper2_LinkingTrajectories\fixingStuff\timestamps/sample_tid_overlapissue.csv')
-#tid_sample_overlap_gdf
-
-
+traj_filled.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/traj_filled_baseline_ShiftedTimestamps.parquet')
 
 
 
@@ -3050,11 +3016,11 @@ tid_sample_overlap_gdf.head(30000).to_csv(r'\\tsclient\R\Paper2_LinkingTrajector
 import numpy as np
 
 #make sure calculations are in meters
-print(tid_sample_overlap_gdf.crs)
+print(traj_filled.crs)
 
 # prep: identify last negative row
-neg = tid_sample_overlap_gdf['diff_to_unixDestination'] < 0
-next_diff = tid_sample_overlap_gdf.groupby('tid_subid')['diff_to_unixDestination'].shift(-1)
+neg = traj_filled['diff_to_unixDestination'] < 0
+next_diff = traj_filled.groupby('tid_subid')['diff_to_unixDestination'].shift(-1)
 last_negative = neg & next_diff.isna()
 
 
@@ -3066,13 +3032,13 @@ last_negative = neg & next_diff.isna()
 #tid_sample_overlap_gdf['dist_to_next_m'] = tid_sample_overlap_gdf.geometry.distance(next_geom)
 
 next_geom = (
-    tid_sample_overlap_gdf
+    traj_filled
     .groupby('tid_subid')['match_geometry']
     .shift(-1)
 )
 
-tid_sample_overlap_gdf['dist_to_next_m'] = (
-    tid_sample_overlap_gdf['match_geometry']
+traj_filled['dist_to_next_m'] = (
+    traj_filled['match_geometry']
     .distance(next_geom)
 ) # calculates distances for all. Not needed. only interested in the distance between the last negative point and the next real one
 
@@ -3082,38 +3048,38 @@ tid_sample_overlap_gdf['dist_to_next_m'] = (
 # (b) look at the speed of the last negative point
 # and figure out how many seconds are inbetween the two points
 
-tid_sample_overlap_gdf['overlap_time_gap_sec'] = np.nan
+traj_filled['overlap_time_gap_sec'] = np.nan
 # Guard against zero / missing speeds
-valid = last_negative & tid_sample_overlap_gdf['speed_mps'].gt(0)
-tid_sample_overlap_gdf.loc[valid, 'overlap_time_gap_sec'] = (
-    tid_sample_overlap_gdf.loc[valid, 'dist_to_next_m']
-    / tid_sample_overlap_gdf.loc[valid, 'speed_mps']
+valid = last_negative & traj_filled['speed_mps'].gt(0)
+traj_filled.loc[valid, 'overlap_time_gap_sec'] = (
+    traj_filled.loc[valid, 'dist_to_next_m']
+    / traj_filled.loc[valid, 'speed_mps']
 )
 
 # (c) some quality control
 # Reject pathological cases
-tid_sample_overlap_gdf.loc[tid_sample_overlap_gdf['overlap_time_gap_sec'] <= 0, 'overlap_time_gap_sec'] = np.nan
-tid_sample_overlap_gdf.loc[tid_sample_overlap_gdf['overlap_time_gap_sec'] > 86400, 'overlap_time_gap_sec'] = np.nan  # >24hrs
+traj_filled.loc[traj_filled['overlap_time_gap_sec'] <= 0, 'overlap_time_gap_sec'] = np.nan
+traj_filled.loc[traj_filled['overlap_time_gap_sec'] > 86400, 'overlap_time_gap_sec'] = np.nan  # >24hrs
 
 #%% look at df before shifting timestamps
-print(tid_sample_overlap_gdf['overlap_time_gap_sec'].unique())
-tid_sample_overlap_gdf.head()
+print(traj_filled['overlap_time_gap_sec'].unique())
+traj_filled.head()
 
 #%% tidy up the overlap_time_gap_sec columns
 # want this rounded to the nearest full second
 # must replace nan with 0
-tid_sample_overlap_gdf['overlap_time_gap_sec'] = (
-    tid_sample_overlap_gdf['overlap_time_gap_sec']
+traj_filled['overlap_time_gap_sec'] = (
+    traj_filled['overlap_time_gap_sec']
         .fillna(0)
         .round(0)
         .astype(int)
 )
 
-print(tid_sample_overlap_gdf['overlap_time_gap_sec'].unique()) # maximum introduced gap (according to speed) is 1437
+print(traj_filled['overlap_time_gap_sec'].unique()) # maximum introduced gap (according to speed) is 1437
 # 1437 seconds are 24 minutes
 # thats based on a combination of speed and distance.
 #%% look at those bigger gaps, bigger than a minute 
-biggaps_df = tid_sample_overlap_gdf[tid_sample_overlap_gdf['overlap_time_gap_sec'] > 60]
+biggaps_df = traj_filled[traj_filled['overlap_time_gap_sec'] > 60]
 
 # pretty long distances
 # why are there distances up to 1km? must have been a lot of downsampling?
@@ -3134,26 +3100,23 @@ biggaps_df[['overlap_time_gap_sec', 'dist_to_next_m', 'speed_mps']]
 
 #%% is the overlap_time_gap_sec in the correct row? i.e., the row of the raw point, not the row of the synthetic one
 # overlap_time_gap_sec is in the row of the synthetic value, must be shifted one down
-tid_sample_overlap_gdf['overlap_time_gap_sec'] = (
-    tid_sample_overlap_gdf['overlap_time_gap_sec'].shift(1, fill_value=0)
+traj_filled['overlap_time_gap_sec'] = (
+    traj_filled['overlap_time_gap_sec'].shift(1, fill_value=0)
 )
 
 #%% (d) update shifting the points
 # update timestamp_shift_inSec with overlap_time_gap_sec value
-tid_sample_overlap_gdf['unix_timestamp_final'] = tid_sample_overlap_gdf['unix_timestamp'] + tid_sample_overlap_gdf['timestamp_shift_inSec'] + tid_sample_overlap_gdf['overlap_time_gap_sec']
+traj_filled['unix_timestamp_final'] = traj_filled['unix_timestamp'] + traj_filled['timestamp_shift_inSec'] + traj_filled['overlap_time_gap_sec']
 
-#%% this should work, look at csv
-tid_sample_overlap_gdf.head(30000).to_csv(r'\\tsclient\R\Paper2_LinkingTrajectories\fixingStuff\timestamps/sample_tid_overlapissue.csv')
 
 #%% ideally, unix_timestamp_destination and diff_to_unixDestination need to be updated, one point is incorrect
-tid_sample_overlap_gdf.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/traj_filled_baseline_ShiftedTimestamps_gapAware.parquet')
-
+traj_filled.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/traj_filled_baseline_ShiftedTimestamps_gapAware.parquet')
 
 
 
 #%% update point_id_t by tid_subid so that we do not have decimals - final step to prevent attacks
 # and ADD UID FOR SYNTHETIC POINTS!!!
-tid_sample_overlap_gdf.head()
+traj_filled.head()
 
 # columns to keep - make sure none of these are nan
 # uid, lat_4326, lng_4326 - must fill missing attributes for syn points
@@ -3168,47 +3131,46 @@ tid_sample_overlap_gdf.head()
 
 
 #%%
-print(tid_sample_overlap_gdf.uid.isna().any())
-print(tid_sample_overlap_gdf.lat_4326.isna().any())
-print(tid_sample_overlap_gdf.lng_4326.isna().any())
+print(traj_filled.uid.isna().any())
+print(traj_filled.lat_4326.isna().any())
+print(traj_filled.lng_4326.isna().any())
 
-print(tid_sample_overlap_gdf.unix_timestamp_final.isna().any())
-print(tid_sample_overlap_gdf.tid_subid.isna().any())
-print(tid_sample_overlap_gdf.match_geometry.isna().any())
+print(traj_filled.unix_timestamp_final.isna().any())
+print(traj_filled.tid_subid.isna().any())
+print(traj_filled.match_geometry.isna().any())
 
 #%% fill uid, lat and long are updated later
 # same tid_subid = same uid
 # could also seperate uid from tid
-tid_sample_overlap_gdf['uid'] = (
-    tid_sample_overlap_gdf.groupby('tid_subid')['uid']
+traj_filled['uid'] = (
+    traj_filled.groupby('tid_subid')['uid']
       .transform(lambda s: s.ffill().bfill())
 )
-print(tid_sample_overlap_gdf.uid.isna().any())
+print(traj_filled.uid.isna().any())
 
 #%% get final point id
-tid_sample_overlap_gdf['pt_seq'] = tid_sample_overlap_gdf.groupby('tid_subid').cumcount() + 1
+traj_filled['pt_seq'] = traj_filled.groupby('tid_subid').cumcount() + 1
 
-tid_sample_overlap_gdf['final_point_id'] = (
-    tid_sample_overlap_gdf['uid'].astype(str)
+traj_filled['final_point_id'] = (
+    traj_filled['uid'].astype(str)
     + '_'
-    + tid_sample_overlap_gdf['unix_timestamp_final'].astype(str)
+    + traj_filled['unix_timestamp_final'].astype(str)
     + '_'
-    + tid_sample_overlap_gdf['pt_seq'].astype(str)
+    + traj_filled['pt_seq'].astype(str)
 )
 
 #should be as many unique point ids as points
-print(len(tid_sample_overlap_gdf)) #7333443
-print(tid_sample_overlap_gdf.final_point_id.nunique()) #7333443
+print(len(traj_filled)) #7333443
+print(traj_filled.final_point_id.nunique()) #7333443
 
-tid_sample_overlap_gdf.head()
+traj_filled.head()
 
 #%% 
-traj_filled_release = tid_sample_overlap_gdf[['uid', 'lat_4326', 'lng_4326', 'unix_timestamp_final', 'final_point_id', 'tid_subid', 'match_geometry', 'speed_mps', 'speed_source', 'unix_timestamp_shifted', 'overlap_time_gap_sec']]
-traj_filled_release
+traj_filled_release = traj_filled[['uid', 'lat_4326', 'lng_4326', 'unix_timestamp_final', 'final_point_id', 'tid_subid', 'match_geometry', 'speed_mps', 'speed_source', 'unix_timestamp_shifted', 'overlap_time_gap_sec']]
+traj_filled_release.head()
 
 #%%
 traj_filled_release = traj_filled_release.rename(columns={'final_point_id': 'point_id'})
-#%%
 traj_filled_release = traj_filled_release.rename(columns={'unix_timestamp_final': 'unix_timestamp'})
 
 #%% match_geometry - rename to geometry
@@ -3234,6 +3196,16 @@ traj_filled_release['speed_mps'].median().round(2)
 #%%
 traj_filled_release.groupby('speed_source')['speed_mps'].median().round(2)
 
+#%% why is speed limit so high? 50 m/s would be 180km/h 
+traj_filled_release[traj_filled_release['speed_source']=='speed limit'] # this is m/s not kmh
 
+#%% how many timestamps are shifted
+traj_filled_release['unix_timestamp_shifted'].value_counts(normalize=True, dropna=True).round(3)
+
+#%% drop speed columns and write to parquet
+traj_filled_release = traj_filled_release.drop(
+    columns=['speed_mps', 'speed_source', 'unix_timestamp_shifted', 'overlap_time_gap_sec']
+)
 
 #%% start evaluation - calculate metrics for raw, cloaked, and filled (aka realease) versions of trajectory sample
+traj_filled_release.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/traj_filled_RELEASE.parquet')
