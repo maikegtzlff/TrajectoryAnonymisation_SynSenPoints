@@ -174,11 +174,287 @@ plt.savefig(r"E:\paper2\Figures/IL_scatter.png", dpi=300, bbox_inches='tight')
 plt.show()
 
 
-#%%
-#(iv)   Changes in TRAJECTROY LENGTH (by user)
 
-#(v)    Changes in ROAD NETWORK COVERAGE - by road segment
+
+
+#%% calculate speed and trajectory length in moving pandas
+#prep df
+import movingpandas as mpd
+import pandas as pd
+
+# TrajectoryCollection requires CRS in meters and timestamp as datetime
+traj_filled_release['unix_timestamp_dt'] = pd.to_datetime(traj_filled_release['unix_timestamp'], unit='s')
+traj_filled_release['unix_timestamp_dt'] = traj_filled_release['unix_timestamp_dt'].dt.tz_localize('UTC').dt.tz_convert('Pacific/Auckland')
+
+#%%
+import warnings
+warnings.filterwarnings("ignore")
+
+mpd.show_versions()
+#%%
+traj_collection = mpd.TrajectoryCollection(traj_filled_release, "tid_subid", t="unix_timestamp_dt")
+print(traj_collection) # TrajectoryCollection with 19021 trajectories 
+
+#%% calculate speed and length
+%%time
+traj_collection.add_speed(
+    overwrite=True,  # overwrite existing speed column if present
+    col_name='filled_speed_mps'  # col name is still speed
+)
+
+#CPU times: total: 8min 43s
+#Wall time: 8min 55s
+
+#%% look at the trajectory
+traj = traj_collection.get_trajectory(traj_filled_release.tid_subid.unique()[0])
+# Inspect it
+print(traj.df.head()) # speed column - speed between points
+print(traj.get_length()) # total length - 5.977024289061696 of that one selected trajectory
+
+#%%
+traj_filled_release_speed = traj_collection.to_point_gdf()
+traj_filled_release_speed.head()
+
+#%% what is my median speed?
+print(traj_filled_release_speed.speed.median()) #7 = 25km7H
+print(traj_filled_release_speed.speed.min()) # 0
+print(traj_filled_release_speed.speed.max()) #9446 = 34,005.6 km/h
+
+#%% look at high speeds
+traj_filled_release_speed[traj_filled_release_speed['speed']> 41] #31393 rows
+
+#%% export as backup
+traj_filled_release_speed.to_parquet(r'E:\paper2\Figures\dfs/filled_traj_speed.parquet')
+#%% histogram of speeds
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+# Convert m/s → km/h
+traj_filled_release_speed['speed_kmh'] = traj_filled_release_speed['speed'] * 3.6
+
+# Set ggplot style
+plt.style.use('ggplot')
+
+# Plot histogram
+plt.figure(figsize=(8,5))
+sns.histplot(traj_filled_release_speed['speed_kmh'], kde=False, color='skyblue')  # bins optional
+
+plt.xlabel('Speed (km/h)')
+plt.ylabel('Count')
+plt.title('Histogram of Speed')
+plt.show()
+
+#%% log scale
+sns.histplot(traj_filled_release_speed['speed_kmh'], bins=50, kde=False, color='skyblue')
+plt.xscale('log')
+plt.xlabel('Speed (km/h, log scale)')
+plt.ylabel('Count')
+plt.title('Histogram of Speed (log scale)')
+plt.show()
+
+
+#%% calculate length
+%%time
+traj_stats = []
+
+for traj in traj_collection.trajectories:
+    traj_stats.append({
+        'traj_id': traj.id,      # trajectory ID (from obj_id_col)
+        'length_m': traj.get_length()  # total distance in meters
+    })
+
+import pandas as pd
+traj_lengths_df = pd.DataFrame(traj_stats)
+
+# only ran for a minute
+
+#%% ad length to traj df
+print(len(traj_filled_release_speed))
+traj_filled_release_speed_length = traj_filled_release_speed.merge(traj_lengths_df, left_on='tid_subid', right_on='traj_id')
+print(len(traj_filled_release_speed_length))
+
+#%% rename columns
+traj_filled_release_speed_length = traj_filled_release_speed_length.rename(columns={
+    'length_m': 'filled_length_m',
+    'speed': 'filled_speed',
+    'speed_kmh': 'filled_speed_kmh'
+})
+traj_filled_release_speed_length.head()
+
+
+#%% look at high speeds again
+total_points = len(traj_filled_release_speed_length)
+points_over_150 = len(traj_filled_release_speed_length[traj_filled_release_speed_length['filled_speed_kmh'] > 150])
+
+percentage = (points_over_150 / total_points) * 100
+print(percentage)
+
+#%%
+traj_filled_release_speed_length.to_parquet(r'E:\paper2\Figures\dfs/filled_traj_speedLength.parquet')
+
+
+
+
+
+
+#%% calculate speed and length for cloaked and mapmatched trajectories
+print('traj_mapmatched', traj_mapmatched.tid_subid.isna().any()) # all have a tid_subid
+print('traj_cloaked', traj_cloaked.tid_subid.isna().any()) 
+
+#%%
+import geopandas as gpd
+import pandas as pd
+import movingpandas as mpd
+
+import warnings
+warnings.filterwarnings("ignore")
+
+#traj_mapmatched = gpd.read_parquet(r'E:\paper2\Data\trajectories/traj_cloaked_anotated_mapmatched_attributes_updatedMMsuccess_mapmatchedOnly.parquet')
+traj_cloaked = gpd.read_parquet(r'E:\paper2\Data\trajectories/traj_cloaked_anotated_mapmatched_attributes_updatedMMsuccess_CLOAKED.parquet')
+#traj_mapmatched = traj_mapmatched.to_crs(2193)
+traj_cloaked = traj_cloaked.to_crs(2193)
+
+# TrajectoryCollection requires CRS in meters and timestamp as datetime
+#traj_mapmatched['unix_timestamp_dt'] = pd.to_datetime(traj_mapmatched['unix_timestamp'], unit='s')
+#traj_mapmatched['unix_timestamp_dt'] = traj_mapmatched['unix_timestamp_dt'].dt.tz_localize('UTC').dt.tz_convert('Pacific/Auckland')
+#traj_collection_mapmatched = mpd.TrajectoryCollection(traj_mapmatched, "tid_subid", t="unix_timestamp_dt")
+#print(traj_collection_mapmatched) # TrajectoryCollection with 22329  trajectories
+
+traj_cloaked['unix_timestamp_dt'] = pd.to_datetime(traj_cloaked['unix_timestamp'], unit='s')
+traj_cloaked['unix_timestamp_dt'] = traj_cloaked['unix_timestamp_dt'].dt.tz_localize('UTC').dt.tz_convert('Pacific/Auckland')
+traj_collection_cloaked = mpd.TrajectoryCollection(traj_cloaked, "tid_subid", t="unix_timestamp_dt")
+print(traj_collection_cloaked) # TrajectoryCollection with 19021  trajectories 
+
+
+#%% calculate speed and length
+%%time
+traj_collection_mapmatched.add_speed(
+    overwrite=True,  # overwrite existing speed column if present
+    col_name='mapmatched_speed_mps'  # col name is still speed
+)
+
+#CPU times: total: 13min 55s
+#Wall time: 14min 6s
+
+#%% what is my median speed?
+traj_mapmatched_speed = traj_collection_mapmatched.to_point_gdf()
+
+# Convert m/s → km/h
+traj_mapmatched_speed['speed_kmh'] = traj_mapmatched_speed['speed'] * 3.6
+
+print(traj_mapmatched_speed.speed_kmh.median()) # 2km/h
+print(traj_mapmatched_speed.speed_kmh.min()) # 0
+print(traj_mapmatched_speed.speed_kmh.max()) # 2713km/h
+
+traj_mapmatched_speed.to_parquet(r'E:\paper2\Figures\dfs/mapomatched_traj_speed.parquet')
+
+#%% calculate length for map matched trajectories
+%%time
+traj_stats_mm = []
+
+for traj in traj_collection_mapmatched.trajectories:
+    traj_stats_mm.append({
+        'tid_subid': traj.id,      # trajectory ID (from obj_id_col)
+        'mapmatched_length_m': traj.get_length()  # total distance in meters
+    })
+
+traj_lengths_df_mm= pd.DataFrame(traj_stats_mm)
+
+# only ran for a minute
+
+#%% add lengths of mapmatched ones to speed
+#traj_mapmatched_speed = gpd.read_parquet(r'E:\paper2\Figures\dfs/mapomatched_traj_speed.parquet')
+
+print(len(traj_mapmatched_speed))
+traj_mapmatched_speed_length = traj_mapmatched_speed.merge(traj_lengths_df_mm, on='tid_subid')
+print(len(traj_mapmatched_speed_length)) 
+traj_mapmatched_speed_length.head() # look at column names
+#%% rename speed columns
+#%% rename columns
+traj_mapmatched_speed_length = traj_mapmatched_speed_length.rename(columns={
+    'speed': 'mapmatched_speed',
+    'speed_kmh': 'mapmatched_speed_kmh'
+})
+
+#%%
+import gc
+gc.collect()
+
+# not enough RAM
+#traj_mapmatched_speed_length.to_parquet(r'E:\paper2\Figures\dfs/mapmatched_traj_speedLength.parquet')
+
+#write length to parquet instead
+traj_lengths_df_mm.to_parquet(r'E:\paper2\Figures\dfs/mapmatched_traj_Length.parquet')
+
+
+
+
+#%% get speed for cloaked trajectories
+%%time
+traj_collection_cloaked.add_speed(
+    overwrite=True,  # overwrite existing speed column if present
+    col_name='cloaked_speed_mps'  # col name is still speed
+)
+
+
+#%% what is my median speed?
+traj_cloaked_speed = traj_collection_cloaked.to_point_gdf()
+
+# Convert m/s → km/h
+traj_cloaked_speed['cloaked_speed_kmh'] = traj_cloaked_speed['speed'] * 3.6
+
+print(traj_cloaked_speed.cloaked_speed_kmh.median()) # 25
+print(traj_cloaked_speed.cloaked_speed_kmh.min()) # 0
+print(traj_cloaked_speed.cloaked_speed_kmh.max()) # 2713
+#%%
+traj_cloaked_speed.to_parquet(r'E:\paper2\Figures\dfs/cloaked_traj_speed.parquet')
+
+#%% calculate length for cloaked ones
+%%time
+traj_stats_cloaked = []
+
+for traj in traj_collection_cloaked.trajectories:
+    traj_stats_cloaked.append({
+        'tid_subid': traj.id,      # trajectory ID (from obj_id_col)
+        'mapmatched_length_m': traj.get_length()  # total distance in meters
+    })
+
+traj_cloaked_lengths_df = pd.DataFrame(traj_stats_cloaked)
+
+# only ran for a minute
+traj_cloaked_lengths_df.to_parquet(r'E:\paper2\Figures\dfs/cloaked_traj_Length.parquet')
+
+#%% add length to traj df for cloaked
+traj_cloaked_speed = gpd.read_parquet(r'E:\paper2\Figures\dfs/cloaked_traj_speed.parquet')
+
+print(len(traj_cloaked_speed))
+traj_cloaked_speed_length = traj_cloaked_speed.merge(traj_cloaked_lengths_df, on='tid_subid')
+print(len(traj_cloaked_speed_length)) 
+
+#%%
+traj_cloaked_speed_length.to_parquet(r'E:\paper2\Figures\dfs/cloaked_traj_speedLength.parquet')
+
+
+
+#%%(iv)   Changes in TRAJECTROY LENGTH (by user)
+traj_filled_release_speed_length = gpd.read_parquet(r'E:\paper2\Figures\dfs/filled_traj_speedLength.parquet')
+
+#traj_filled_release_speed_length.filled_length_m
+
+
+#(ii)   Change in MEDIAN SPEED by user
+#traj_filled_release_speed_length['filled_speed_kmh']
+
+
+
+
+#%%(v)    Changes in ROAD NETWORK COVERAGE - by road segment
+print(traj_mapmatched.columns) # has road name but no osm id
+print(traj_cloaked.columns)
+print(traj_filled_release.columns) # no road segment 
+
+
+
 
 #(i)    Change in RoG and MCP (by user)
 
-#(ii)   Change in MEDIAN SPEED by user
