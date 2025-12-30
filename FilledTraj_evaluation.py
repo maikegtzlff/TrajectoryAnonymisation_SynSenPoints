@@ -566,16 +566,344 @@ plt.xticks(
     labels=['Cloaked\n 2 significant locations, 100 to 150m', 'Filled']  # new labels
 )
 
-#plt.savefig(r"E:\paper2\Figures/TrajectoryLength_boxplot.png", dpi=300, bbox_inches='tight')
+plt.savefig(r"E:\paper2\Figures/TrajectoryLength_boxplot.png", dpi=300, bbox_inches='tight')
 
 
 plt.show()
 
 #%% get uid, then calcualte median trajectory length by user
+traj_lengths['uid'] = traj_lengths['tid_subid'].str.split('_').str[1]
+traj_lengths.head()
+
+#%% get median traj length by user
+# Group by 'uid' and calculate median for the three columns
+median_lengths = (
+    traj_lengths.groupby('uid')[['mapmatched_length_m', 'cloked_length_m', 'filled_length_m']]
+      .median()
+      .reset_index()
+)
+
+median_lengths.head(20)
+
+#%% calculate difference in median trajectory length
+import numpy as np
+
+base = median_lengths['mapmatched_length_m']
+
+median_lengths['pct_diff_cloaked_medianU'] = ((median_lengths['cloked_length_m'] - base) / base) * 100
+median_lengths['pct_diff_filled_medianU'] = ((median_lengths['filled_length_m'] - base) / base) * 100
+
+median_lengths.head(20)
+
+
+#%% boxplot of changes in median trajectory length by user
+# melt the DataFrame to long format
+traj_lengths_median_melt = median_lengths.melt(value_vars=['pct_diff_cloaked_medianU', 'pct_diff_filled_medianU'],
+                  var_name='type', value_name='dlength_value')
+
+fig, ax = plt.subplots(figsize=(6, 4))
+sns.boxplot(x='type', y='dlength_value', data=traj_lengths_median_melt, palette='Set2', showfliers=False)
+
+# optional: overlay the individual points
+#sns.stripplot(x='type', y='dlength_value', data=n_pts_trajs_u_melt, color='black', alpha=0.3, jitter=True)
+
+# Compute quartiles for each box
+offset = 0.25  # horizontal text offset so labels don’t overlap the box
+
+for i, col in enumerate(['pct_diff_cloaked_medianU', 'pct_diff_filled_medianU']):
+    values = median_lengths[col].dropna()
+
+    q1 = np.percentile(values, 25)
+    median = np.percentile(values, 50)
+    q3 = np.percentile(values, 75)
+    iqr = q3 - q1
+
+    lower_whisker = values[values >= q1 - 1.5 * iqr].min()
+    upper_whisker = values[values <= q3 + 1.5 * iqr].max()
+
+    # Label each stat
+    stats = {
+        'LW': lower_whisker,
+        'Q1': q1,
+        'Med': median,
+        'Q3': q3,
+        'UW': upper_whisker
+    }
+
+    for label, y in stats.items():
+        ax.text(
+            i + offset,
+            y,
+            f'{y:.1f}',
+            ha='left',
+            va='center',
+            fontsize=8,
+            color='black'
+        )
+
+
+plt.title('median trajectory length by user', fontsize=12)
+plt.ylabel('Change in median trajectory length (%) by an individual', fontsize=10)
+plt.xlabel('Trajectory release version')
+
+
+# rename x axis labels
+plt.xticks(
+    ticks=[0, 1],  # positions of the boxes
+    labels=['Cloaked\n 2 significant locations, 100 to 150m', 'Filled']  # new labels
+)
+
+plt.savefig(r"E:\paper2\Figures/TrajectoryLength_medianUser_boxplot.png", dpi=300, bbox_inches='tight')
+
+
+plt.show()
+
+#%% total trajectory length by user
+sum_lengths = (
+    traj_lengths.groupby('uid')[['mapmatched_length_m', 'cloked_length_m', 'filled_length_m']]
+      .sum()
+      .reset_index()
+)
+
+sum_lengths.head(20)
+
+#%% calculate change in total distance travelled by user
+import numpy as np
+
+base = sum_lengths['mapmatched_length_m']
+
+sum_lengths['pct_diff_cloaked_sumU'] = ((sum_lengths['cloked_length_m'] - base) / base) * 100
+sum_lengths['pct_diff_filled_sumU'] = ((sum_lengths['filled_length_m'] - base) / base) * 100
+
+sum_lengths.head(20)
+
+#%% boxplot of change in total distance travelled by an individual
+# melt the DataFrame to long format
+traj_lengths_median_melt = sum_lengths.melt(value_vars=['pct_diff_cloaked_sumU', 'pct_diff_filled_sumU'],
+                  var_name='type', value_name='dlength_value')
+
+fig, ax = plt.subplots(figsize=(6, 4))
+sns.boxplot(x='type', y='dlength_value', data=traj_lengths_median_melt, palette='Set2', showfliers=False)
+
+# optional: overlay the individual points
+#sns.stripplot(x='type', y='dlength_value', data=n_pts_trajs_u_melt, color='black', alpha=0.3, jitter=True)
+
+# Compute quartiles for each box
+offset = 0.25  # horizontal text offset so labels don’t overlap the box
+
+for i, col in enumerate(['pct_diff_cloaked_sumU', 'pct_diff_filled_sumU']):
+    values = sum_lengths[col].dropna()
+
+    q1 = np.percentile(values, 25)
+    median = np.percentile(values, 50)
+    q3 = np.percentile(values, 75)
+    iqr = q3 - q1
+
+    lower_whisker = values[values >= q1 - 1.5 * iqr].min()
+    upper_whisker = values[values <= q3 + 1.5 * iqr].max()
+
+    # Label each stat
+    stats = {
+        'LW': lower_whisker,
+        'Q1': q1,
+        'Med': median,
+        'Q3': q3,
+        'UW': upper_whisker
+    }
+
+    for label, y in stats.items():
+        ax.text(
+            i + offset,
+            y,
+            f'{y:.1f}',
+            ha='left',
+            va='center',
+            fontsize=8,
+            color='black'
+        )
+
+
+plt.title('total trajectory length by user', fontsize=12)
+plt.ylabel('Change in total trajectory length (%) by an individual', fontsize=10)
+plt.xlabel('Trajectory release version')
+
+
+# rename x axis labels
+plt.xticks(
+    ticks=[0, 1],  # positions of the boxes
+    labels=['Cloaked\n 2 significant locations, 100 to 150m', 'Filled']  # new labels
+)
+
+plt.savefig(r"E:\paper2\Figures/TrajectoryLength_sumUser_boxplot.png", dpi=300, bbox_inches='tight')
+
+
+plt.show()
+
+
+
+
 
 
 #%%(ii)   Change in MEDIAN SPEED by user - can show real speed per road segment
 #traj_filled_release_speed_length['filled_speed_kmh']
+
+import geopandas as gpd
+import pandas as pd
+
+mapomatched_traj_speed = gpd.read_parquet(r'e:\paper2\Figures\dfs\mapomatched_traj_speed.parquet')
+cloaked_traj_speed = gpd.read_parquet(r'e:\paper2\Figures\dfs\cloaked_traj_speed.parquet')
+filled_traj_speed = gpd.read_parquet(r'e:\paper2\Figures\dfs\filled_traj_speed.parquet')
+
+mapomatched_traj_speed.head() # what columns am I actually interested in?
+
+#%% said we are only interested in median speed by user (at this stage)
+# calculate median speeds first, then join based on uid
+# Group by 'uid' and calculate median for the three columns
+mapomatched_traj_speed_median = (
+    mapomatched_traj_speed.groupby('uid')[['speed', 'speed_kmh']]
+      .median()
+      .reset_index()
+)
+
+mapomatched_traj_speed_median = mapomatched_traj_speed_median.rename(columns={'speed_kmh': 'mapmatched_speed_kmh', 'speed': 'mapmatched_speed_mps'})
+mapomatched_traj_speed_median.head(20)
+#%% same for cloaked and filled
+# cloaked
+cloaked_traj_speed_median = (
+    cloaked_traj_speed.groupby('uid')[['speed', 'speed_kmh']]
+      .median()
+      .reset_index()
+)
+cloaked_traj_speed_median = cloaked_traj_speed_median.rename(columns={'speed_kmh': 'cloaked_speed_kmh', 'speed': 'cloaked_speed_mps'})
+
+#filled
+filled_traj_speed['filled_speed_kmh'] = filled_traj_speed['speed'] * 3.6
+filled_traj_speed_median = (
+    filled_traj_speed.groupby('uid')[['speed', 'filled_speed_kmh']]
+      .median()
+      .reset_index()
+)
+filled_traj_speed_median = filled_traj_speed_median.rename(columns={'speed': 'filled_speed_mps'})
+
+filled_traj_speed_median.head()
+
+#%% change in median speed
+# merge them all
+traj_speed_median = mapomatched_traj_speed_median.merge(cloaked_traj_speed_median, on='uid', how='left')
+# handling of nan?
+print(traj_speed_median.cloaked_speed_kmh.isna().any()) # False, no need to handle nans
+
+# add filled trajectories
+traj_speed_median = traj_speed_median.merge(filled_traj_speed_median, on='uid', how='left')
+# and handle nans
+print(traj_speed_median.filled_speed_kmh.isna().any()) #False
+
+traj_speed_median.head(20)
+
+#%% calculate change in median speed by user
+import numpy as np
+
+base_kmh = traj_speed_median['mapmatched_speed_kmh']
+traj_speed_median['pct_diff_cloaked_kmh'] = ((traj_speed_median['cloaked_speed_kmh'] - base_kmh) / base_kmh) * 100
+traj_speed_median['pct_diff_filled_kmh'] = ((traj_speed_median['filled_speed_kmh'] - base_kmh) / base_kmh) * 100
+# division by 0 (base) should return 0 if cloaked/filled are also 0 because that is no change
+# or: replace 0 in base with nan before running change calculation - would lose information this way 
+
+# look at meters per second instead - same issue
+base_mps = traj_speed_median['mapmatched_speed_mps']
+traj_speed_median['pct_diff_cloaked_mps'] = ((traj_speed_median['cloaked_speed_mps'] - base_mps) / base_mps) * 100
+traj_speed_median['pct_diff_filled_mps'] = ((traj_speed_median['filled_speed_mps'] - base_mps) / base_mps) * 100
+
+traj_speed_median.head(20) # has nan and inf
+
+#%% look at max increase
+print(traj_speed_median['pct_diff_filled_mps'].max())
+max_value = traj_speed_median.loc[
+    np.isfinite(traj_speed_median['pct_diff_filled_mps']),
+    'pct_diff_filled_mps'
+].max()
+
+print(max_value) 
+
+print(traj_speed_median['pct_diff_filled_mps'].median())
+print(traj_speed_median['pct_diff_filled_mps'].min())
+
+#%% make a boxplot for changed in median speed by user
+import numpy as np
+import seaborn as sns
+import matplotlib.pyplot as plt
+
+# Melted DataFrame
+traj_speed_median_melt = traj_speed_median.melt(
+    value_vars=['pct_diff_cloaked_kmh', 'pct_diff_filled_kmh'],
+    var_name='type',
+    value_name='dlength_value'
+)
+
+fig, ax = plt.subplots(figsize=(6, 4))
+sns.boxplot(
+    x='type',
+    y='dlength_value',
+    data=traj_speed_median_melt,
+    palette='Set2',
+    showfliers=False
+)
+
+# Get box positions (0,1,...)
+xticks = ax.get_xticks()
+columns = ['pct_diff_cloaked_kmh', 'pct_diff_filled_kmh']
+
+for i, col in enumerate(columns):
+    # Get finite values for this column
+    values = traj_speed_median[col][np.isfinite(traj_speed_median[col])]
+
+    # Compute stats
+    q1 = np.percentile(values, 25)
+    median = np.median(values)
+    q3 = np.percentile(values, 75)
+    iqr = q3 - q1
+    lower_whisker = values[values >= q1 - 1.5 * iqr].min()
+    upper_whisker = values[values <= q3 + 1.5 * iqr].max()
+
+    stats = {
+        'LW': lower_whisker,
+        'Q1': q1,
+        'Median': median,
+        'Q3': q3,
+        'UW': upper_whisker
+    }
+
+    # Annotate
+    for label, y in stats.items():
+        ax.text(
+            xticks[i],           # exact box position
+            y,
+            f'{y:.1f}',
+            ha='center',
+            va='bottom',
+            fontsize=8,
+            bbox=dict(boxstyle='round,pad=0.2', facecolor='white', alpha=0.7)
+        )
+
+# Optional: customize axes
+ax.set_title('Median speed by user', fontsize=12)
+ax.set_ylabel('Change in median speed length (%)', fontsize=10)
+ax.set_xlabel('Trajectory release version')
+
+# Custom x-tick labels
+ax.set_xticklabels([
+    'Cloaked\n2 significant locations, 100 to 150m',
+    'Filled'
+])
+
+plt.savefig(r"E:\paper2\Figures/TrajectoryMedianSpeed_boxplot.png", dpi=300, bbox_inches='tight')
+
+plt.show()
+
+
+################
+# #%%(i)    Change in RoG and MCP (by user)
+
 
 
 
@@ -588,5 +916,4 @@ print(traj_filled_release.columns) # no road segment
 #%% (vi) CHANGES IN SPEED ON ROAD NETWORK
 
 
-#(i)    Change in RoG and MCP (by user)
 
