@@ -255,20 +255,23 @@ plt.show()
 
 #%% calculate length
 %%time
-traj_stats = []
+traj_stats_filled = []
 
 for traj in traj_collection.trajectories:
-    traj_stats.append({
-        'traj_id': traj.id,      # trajectory ID (from obj_id_col)
-        'length_m': traj.get_length()  # total distance in meters
+    traj_stats_filled.append({
+        'tid_subid': traj.id,      # trajectory ID (from obj_id_col)
+        'filled_length_m': traj.get_length()  # total distance in meters
     })
 
 import pandas as pd
-traj_lengths_df = pd.DataFrame(traj_stats)
+traj_lengths_df_filled = pd.DataFrame(traj_stats_filled)
 
 # only ran for a minute
 
-#%% ad length to traj df
+#%%
+traj_lengths_df_filled.to_parquet(r'E:\paper2\Figures\dfs/filled_traj_length.parquet')
+
+#%% add length to traj df
 print(len(traj_filled_release_speed))
 traj_filled_release_speed_length = traj_filled_release_speed.merge(traj_lengths_df, left_on='tid_subid', right_on='traj_id')
 print(len(traj_filled_release_speed_length))
@@ -309,16 +312,16 @@ import movingpandas as mpd
 import warnings
 warnings.filterwarnings("ignore")
 
-#traj_mapmatched = gpd.read_parquet(r'E:\paper2\Data\trajectories/traj_cloaked_anotated_mapmatched_attributes_updatedMMsuccess_mapmatchedOnly.parquet')
+traj_mapmatched = gpd.read_parquet(r'E:\paper2\Data\trajectories/traj_cloaked_anotated_mapmatched_attributes_updatedMMsuccess_mapmatchedOnly.parquet')
 traj_cloaked = gpd.read_parquet(r'E:\paper2\Data\trajectories/traj_cloaked_anotated_mapmatched_attributes_updatedMMsuccess_CLOAKED.parquet')
-#traj_mapmatched = traj_mapmatched.to_crs(2193)
+traj_mapmatched = traj_mapmatched.to_crs(2193)
 traj_cloaked = traj_cloaked.to_crs(2193)
 
 # TrajectoryCollection requires CRS in meters and timestamp as datetime
-#traj_mapmatched['unix_timestamp_dt'] = pd.to_datetime(traj_mapmatched['unix_timestamp'], unit='s')
-#traj_mapmatched['unix_timestamp_dt'] = traj_mapmatched['unix_timestamp_dt'].dt.tz_localize('UTC').dt.tz_convert('Pacific/Auckland')
-#traj_collection_mapmatched = mpd.TrajectoryCollection(traj_mapmatched, "tid_subid", t="unix_timestamp_dt")
-#print(traj_collection_mapmatched) # TrajectoryCollection with 22329  trajectories
+traj_mapmatched['unix_timestamp_dt'] = pd.to_datetime(traj_mapmatched['unix_timestamp'], unit='s')
+traj_mapmatched['unix_timestamp_dt'] = traj_mapmatched['unix_timestamp_dt'].dt.tz_localize('UTC').dt.tz_convert('Pacific/Auckland')
+traj_collection_mapmatched = mpd.TrajectoryCollection(traj_mapmatched, "tid_subid", t="unix_timestamp_dt")
+print(traj_collection_mapmatched) # TrajectoryCollection with 22329  trajectories
 
 traj_cloaked['unix_timestamp_dt'] = pd.to_datetime(traj_cloaked['unix_timestamp'], unit='s')
 traj_cloaked['unix_timestamp_dt'] = traj_cloaked['unix_timestamp_dt'].dt.tz_localize('UTC').dt.tz_convert('Pacific/Auckland')
@@ -416,7 +419,7 @@ traj_stats_cloaked = []
 for traj in traj_collection_cloaked.trajectories:
     traj_stats_cloaked.append({
         'tid_subid': traj.id,      # trajectory ID (from obj_id_col)
-        'mapmatched_length_m': traj.get_length()  # total distance in meters
+        'cloked_length_m': traj.get_length()  # total distance in meters
     })
 
 traj_cloaked_lengths_df = pd.DataFrame(traj_stats_cloaked)
@@ -427,22 +430,151 @@ traj_cloaked_lengths_df.to_parquet(r'E:\paper2\Figures\dfs/cloaked_traj_Length.p
 #%% add length to traj df for cloaked
 traj_cloaked_speed = gpd.read_parquet(r'E:\paper2\Figures\dfs/cloaked_traj_speed.parquet')
 
-print(len(traj_cloaked_speed))
+print(len(traj_cloaked_speed)) #        6,810,802
 traj_cloaked_speed_length = traj_cloaked_speed.merge(traj_cloaked_lengths_df, on='tid_subid')
-print(len(traj_cloaked_speed_length)) 
+print(len(traj_cloaked_speed_length)) # 6,810,748 - 54 traj less! do they not have lengths?
+
+#%% figure out what is going on
+print(traj_cloaked_speed.tid_subid.nunique()) # 19075
+print(traj_cloaked_lengths_df.tid_subid.nunique())# 19021, also 54 less!
+# cloaked trajectories don't have a length anymore? ie only one point left?
+
+#%% run a left merge and replace nan with 0
+print(len(traj_cloaked_speed)) # 6810802
+traj_cloaked_speed_length_leftm = traj_cloaked_speed.merge(traj_cloaked_lengths_df, on='tid_subid', how= 'left')
+print(len(traj_cloaked_speed_length_leftm)) 
+traj_cloaked_speed_length_leftm.head()
+#%% fillna
+traj_cloaked_speed_length_leftm['cloked_length_m'] = (
+    traj_cloaked_speed_length_leftm['cloked_length_m']
+    .fillna(0)
+)
+#%%
+traj_cloaked_speed_length_leftm = traj_cloaked_speed_length_leftm.rename(columns={
+    'speed': 'cloaked_speed',
+    'speed_kmh': 'cloaked_speed_kmh'
+})
+traj_cloaked_speed_length_leftm.head()
 
 #%%
 traj_cloaked_speed_length.to_parquet(r'E:\paper2\Figures\dfs/cloaked_traj_speedLength.parquet')
-
+#%%
+traj_cloaked_lengths_df.to_parquet(r'E:\paper2\Figures\dfs/cloaked_traj_Length.parquet')
 
 
 #%%(iv)   Changes in TRAJECTROY LENGTH (by user)
-traj_filled_release_speed_length = gpd.read_parquet(r'E:\paper2\Figures\dfs/filled_traj_speedLength.parquet')
+import geopandas as gpd
+import pandas as pd
 
-#traj_filled_release_speed_length.filled_length_m
+# don't actually need speed and length in one df - unless i also want the uid, but should be able to get uid from tid
+traj_lengths_df_filled = gpd.read_parquet(r'E:\paper2\Figures\dfs/filled_traj_length.parquet')
+# only interested in one length per tid
+traj_filled_release_speed_length = traj_filled_release_speed_length[['tid_subid', 'filled_length_m']]
+
+traj_cloaked_lengths_df = pd.read_parquet(r'E:\paper2\Figures\dfs/cloaked_traj_Length.parquet')
+#traj_cloaked_lengths_df = traj_cloaked_lengths_df.rename(columns={'mapmatched_length_m': 'cloked_length_m'})
+(traj_lengths['mapmatched_length_m'] != traj_lengths['cloked_length_m']).any() 
+
+traj_lengths_df_mm = pd.read_parquet(r'E:\paper2\Figures\dfs/mapmatched_traj_Length.parquet') # this one has all the tid_subids
+
+#%% join them to one df
+traj_lengths= traj_lengths_df_mm.merge(traj_cloaked_lengths_df, on = 'tid_subid', how='left')
+traj_lengths['cloked_length_m'] = (traj_lengths['cloked_length_m'].fillna(0))
+print((traj_lengths['mapmatched_length_m'] != traj_lengths['cloked_length_m']).any())
+print(len(traj_lengths))
+#%%
+print(len(traj_lengths))
+traj_lengths = traj_lengths.merge(traj_filled_release_speed_length, on='tid_subid', how='left')
+traj_lengths['filled_length_m'] = (traj_lengths['filled_length_m'].fillna(0))
+print(len(traj_lengths))
+print((traj_lengths['filled_length_m'] != traj_lengths['cloked_length_m']).any()) #true, good
+
+traj_lengths.head(20)
 
 
-#(ii)   Change in MEDIAN SPEED by user
+#%% look at changes based on trajectory
+import numpy as np
+
+base = traj_lengths['mapmatched_length_m']
+
+traj_lengths['pct_diff_cloaked'] = ((traj_lengths['cloked_length_m'] - base) / base) * 100
+traj_lengths['pct_diff_filled'] = ((traj_lengths['filled_length_m'] - base) / base) * 100
+
+traj_lengths.head(20)
+
+#%% boxplot of change in trajectory length by trajectory
+import seaborn as sns
+import matplotlib.pyplot as plt
+import numpy as np
+
+# apply ggplot style
+plt.style.use('ggplot')
+
+# melt the DataFrame to long format
+traj_lengths_melt = traj_lengths.melt(value_vars=['pct_diff_cloaked', 'pct_diff_filled'],
+                  var_name='type', value_name='dlength_value')
+
+fig, ax = plt.subplots(figsize=(6, 4))
+sns.boxplot(x='type', y='dlength_value', data=traj_lengths_melt, palette='Set2', showfliers=False)
+
+# optional: overlay the individual points
+#sns.stripplot(x='type', y='dlength_value', data=n_pts_trajs_u_melt, color='black', alpha=0.3, jitter=True)
+
+# Compute quartiles for each box
+offset = 0.25  # horizontal text offset so labels don’t overlap the box
+
+for i, col in enumerate(['pct_diff_cloaked', 'pct_diff_filled']):
+    values = traj_lengths[col].dropna()
+
+    q1 = np.percentile(values, 25)
+    median = np.percentile(values, 50)
+    q3 = np.percentile(values, 75)
+    iqr = q3 - q1
+
+    lower_whisker = values[values >= q1 - 1.5 * iqr].min()
+    upper_whisker = values[values <= q3 + 1.5 * iqr].max()
+
+    # Label each stat
+    stats = {
+        'LW': lower_whisker,
+        'Q1': q1,
+        'Med': median,
+        'Q3': q3,
+        'UW': upper_whisker
+    }
+
+    for label, y in stats.items():
+        ax.text(
+            i + offset,
+            y,
+            f'{y:.1f}',
+            ha='left',
+            va='center',
+            fontsize=8,
+            color='black'
+        )
+
+
+plt.title('trajectory length by trajectory', fontsize=12)
+plt.ylabel('Change in trajectory length (%)', fontsize=10)
+plt.xlabel('Trajectory release version')
+
+
+# rename x axis labels
+plt.xticks(
+    ticks=[0, 1],  # positions of the boxes
+    labels=['Cloaked\n 2 significant locations, 100 to 150m', 'Filled']  # new labels
+)
+
+#plt.savefig(r"E:\paper2\Figures/TrajectoryLength_boxplot.png", dpi=300, bbox_inches='tight')
+
+
+plt.show()
+
+#%% get uid, then calcualte median trajectory length by user
+
+
+#%%(ii)   Change in MEDIAN SPEED by user - can show real speed per road segment
 #traj_filled_release_speed_length['filled_speed_kmh']
 
 
@@ -453,7 +585,7 @@ print(traj_mapmatched.columns) # has road name but no osm id
 print(traj_cloaked.columns)
 print(traj_filled_release.columns) # no road segment 
 
-
+#%% (vi) CHANGES IN SPEED ON ROAD NETWORK
 
 
 #(i)    Change in RoG and MCP (by user)
