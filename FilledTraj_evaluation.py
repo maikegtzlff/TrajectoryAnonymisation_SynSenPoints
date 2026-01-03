@@ -902,7 +902,133 @@ plt.show()
 
 
 ################
-# #%%(i)    Change in RoG and MCP (by user)
+#%% TOTAL trajectory length by user
+import pandas as pd
+
+# load data
+mm_length = pd.read_parquet(r'e:\paper2\Figures\dfs\mapmatched_traj_Length.parquet')
+cloaked_length = pd.read_parquet(r'e:\paper2\Figures\dfs\cloaked_traj_Length.parquet')
+filled_length = pd.read_parquet(r'e:\paper2\Figures\dfs\filled_traj_speedLength.parquet')
+
+#%% calculate total length by user
+# mm_length.head()
+# cloaked_length.head(10)
+# filled_length.head(10) # no speed column though
+print(cloaked_length.equals(filled_length))# False
+(cloaked_length.values == filled_length.values).all()
+
+#%% get uid from tid, then sum by uid
+length = mm_length.merge(cloaked_length, on='tid_subid', how='left')
+length = length.merge(filled_length, on='tid_subid', how='left')
+length.head(10) # how are missing values handled? when they where 0 before?
+
+#%% fill nas with 0
+length[['cloked_length_m', 'filled_length_m']] = length[['cloked_length_m', 'filled_length_m']].fillna(0)
+length.head(10)
+
+#%% get uid
+length['uid'] = length['tid_subid'].str.split('_').str[1]
+length.head(10)
+
+#%% calculate total distance by user
+length_total_u = (
+    length
+    .groupby('uid', as_index=False)[['mapmatched_length_m', 'cloked_length_m', 'filled_length_m']]
+    .sum()
+)
+
+length_total_u.head(20) # i can see differences in total sum by user
+
+#%% now calculate change in total distance by user
+import numpy as np
+
+base = length_total_u['mapmatched_length_m']
+
+length_total_u['pct_diff_cloaked'] = ((length_total_u['cloked_length_m'] - base) / base) * 100
+length_total_u['pct_diff_filled'] = ((length_total_u['filled_length_m'] - base) / base) * 100
+
+length_total_u.head(20)
+
+
+#%%
+length_total_u.to_parquet(r'E:\paper2\Figures\dfs/totalTrajectoryLength_user.parquet')
+#%% get boxplot of these
+import numpy as np
+import seaborn as sns
+import matplotlib.pyplot as plt
+
+# Melted DataFrame
+length_total_u_melt = length_total_u.melt(
+    value_vars=['pct_diff_cloaked', 'pct_diff_filled'],
+    var_name='type',
+    value_name='dlength_value'
+)
+
+fig, ax = plt.subplots(figsize=(6, 4))
+sns.boxplot(
+    x='type',
+    y='dlength_value',
+    data=length_total_u_melt,
+    palette='Set2',
+    showfliers=False
+)
+
+# Get box positions (0,1,...)
+xticks = ax.get_xticks()
+columns = ['pct_diff_cloaked', 'pct_diff_filled']
+
+for i, col in enumerate(columns):
+    # Get finite values for this column
+    values = length_total_u[col][np.isfinite(length_total_u[col])]
+
+    # Compute stats
+    q1 = np.percentile(values, 25)
+    median = np.median(values)
+    q3 = np.percentile(values, 75)
+    iqr = q3 - q1
+    lower_whisker = values[values >= q1 - 1.5 * iqr].min()
+    upper_whisker = values[values <= q3 + 1.5 * iqr].max()
+
+    stats = {
+        'LW': lower_whisker,
+        'Q1': q1,
+        'Median': median,
+        'Q3': q3,
+        'UW': upper_whisker
+    }
+
+    # Annotate
+    for label, y in stats.items():
+        ax.text(
+            xticks[i],           # exact box position
+            y,
+            f'{y:.1f}',
+            ha='center',
+            va='bottom',
+            fontsize=8,
+            bbox=dict(boxstyle='round,pad=0.2', facecolor='white', alpha=0.7)
+        )
+
+# Optional: customize axes
+ax.set_title('total trajectory length by user', fontsize=12)
+ax.set_ylabel('Change in total distance recorded (%)', fontsize=10)
+ax.set_xlabel('Trajectory release version')
+
+# Custom x-tick labels
+ax.set_xticklabels([
+    'Cloaked\n2 significant locations, 100 to 150m',
+    'Filled'
+])
+
+plt.savefig(r"E:\paper2\Figures/TrajectoryTotalLength_boxplot.png", dpi=300, bbox_inches='tight')
+
+plt.show()
+
+
+#%% now look at speed classifications
+
+################
+
 
 
 
