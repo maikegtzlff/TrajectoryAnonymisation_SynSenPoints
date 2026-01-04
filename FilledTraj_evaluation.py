@@ -1026,8 +1026,471 @@ plt.show()
 
 
 #%% now look at speed classifications
+import geopandas as gpd
+mapmatched_traj_speed = gpd.read_parquet(r'e:\paper2\Figures\dfs\mapomatched_traj_speed.parquet')
+cloaked_traj_speed = gpd.read_parquet(r'e:\paper2\Figures\dfs\cloaked_traj_speed.parquet')
+filled_traj_speed = gpd.read_parquet(r'e:\paper2\Figures\dfs\filled_traj_speed.parquet')
 
-################
+filled_traj_speed['speed_kmh'] = filled_traj_speed['speed'] * 3.6
+
+print(mapmatched_traj_speed.columns)
+print(cloaked_traj_speed.columns)
+print(filled_traj_speed.columns) # speed not in km/h
+
+#%% remove outlier speeds, i.e., over200km/h
+n_mapmatched_traj_speed = len(mapmatched_traj_speed)
+n_cloaked_traj_speed = len(cloaked_traj_speed)
+n_filled_traj_speed = len(filled_traj_speed)
+
+
+print(n_mapmatched_traj_speed) #    10652785
+print(n_cloaked_traj_speed) #       6810802
+print(n_filled_traj_speed) #        7332676
+
+#%% look at 99th percentile
+p999 = cloaked_traj_speed['speed_kmh'].quantile(0.995)
+p999 
+
+#99th percentile:
+# 132kmh for mapmatched
+# 138 for cloaked
+# 137 for filled
+
+#99.9th percentile - too high
+
+#99.5th percentile
+# 142kmh for mapmatched
+# 146 for cloaked
+# 146 for filled
+
+
+
+#%% noise filtering: remove points over 150km/h
+mapmatched_traj_speed = mapmatched_traj_speed[mapmatched_traj_speed['speed_kmh'] <= 150].copy()
+cloaked_traj_speed = cloaked_traj_speed[cloaked_traj_speed['speed_kmh'] <= 150].copy()
+filled_traj_speed = filled_traj_speed[filled_traj_speed['speed_kmh'] <= 150].copy()
+
+n_nf_mapmatched_traj_speed = len(mapmatched_traj_speed)
+n_nf_cloaked_traj_speed = len(cloaked_traj_speed)
+n_nf_filled_traj_speed = len(filled_traj_speed)
+
+
+print(n_nf_mapmatched_traj_speed) #    10652785, 10624661 after - 0.26% points less
+print(n_nf_cloaked_traj_speed) #       6810802, 6787357         - 0.34% points less
+print(n_nf_filled_traj_speed) #        7332676, 7308348         - 0.33% points less
+
+
+
+#%% what am I interested in?
+# speed classifications - no matter the road segment (for now)
+# but by user?
+# get median speed by user and time of day and class it into low, mid, high, or very high
+
+#	Low speed: 0 to 20
+#	Mid-speed range: 20 to 40, 40 to 60
+#	High speed 60 to 80 km/h
+#	But we have speeds up to 150km/h
+#   and want to differentiate between speeds of under 5km/h, i.e., potentially walking
+
+# selected traffic peaks
+#	Nighttime:      20 to 6am
+#	Morning Peak:   7 to 9am
+#	Flat Peak:      10 to 16
+#	Evening Peak:   17 to 19
+
+#%% add hour
+import pandas as pd
+
+filled_traj_speed['hour'] = pd.to_datetime(
+    filled_traj_speed['unix_timestamp'],
+    unit='s',
+    utc=True
+).dt.tz_convert('Pacific/Auckland').dt.hour
+
+#%% classify time of day
+def classify_hour(h):
+    if h >= 20 or h <= 6:
+        return 'Nighttime'
+    elif 7 <= h <= 9:
+        return 'Morning Peak'
+    elif 10 <= h <= 16:
+        return 'Flat Peak'
+    elif 17 <= h <= 19:
+        return 'Evening Peak'
+
+mapmatched_traj_speed['time_period'] = mapmatched_traj_speed['hour'].apply(classify_hour)
+cloaked_traj_speed['time_period'] = cloaked_traj_speed['hour'].apply(classify_hour)
+filled_traj_speed['time_period'] = filled_traj_speed['hour'].apply(classify_hour)
+
+#%% look at a histogram of speed values 
+import matplotlib.pyplot as plt
+
+print(filled_traj_speed['speed_kmh'].max())
+
+ax = filled_traj_speed['speed_kmh'].hist(
+    bins=30, 
+    color='skyblue', 
+    edgecolor='black', 
+    figsize=(8,5)
+)
+ax.set_xlabel('Speed (km/h)')
+ax.set_ylabel('Frequency')
+ax.set_title('Speed for filled trajectories')
+plt.show()
+
+
+#%% get median speed by time of day
+mapmatched_median_speed = (
+    mapmatched_traj_speed
+    .groupby(['uid', 'time_period'], as_index=False)
+    .agg(mm_median_speed=('speed_kmh', 'median'), mm_max_speed=('speed_kmh', 'max'))
+)
+
+cloaked_median_speed = (
+    cloaked_traj_speed
+    .groupby(['uid', 'time_period'], as_index=False)
+    .agg(c_median_speed=('speed_kmh', 'median'), c_max_speed=('speed_kmh', 'max'))
+)
+
+filled_median_speed = (
+    filled_traj_speed
+    .groupby(['uid', 'time_period'], as_index=False)
+    .agg(f_median_speed=('speed_kmh', 'median'), f_max_speed=('speed_kmh', 'max'))
+)
+
+filled_median_speed.head()
+
+
+#%% now merge them all - on uid and time_period
+speed_class = mapmatched_median_speed.merge(cloaked_median_speed, on = ['uid', 'time_period'], how='left')
+speed_class = speed_class.merge(filled_median_speed, on = ['uid', 'time_period'], how='left')
+speed_class.head() # a lot of median speeds are 0
+
+#%% now class them as low to high speed
+#	walking: 0 to 5km/h - if median speed is this low user is not driving
+#   Low-speed: 5 to 20
+#	Mid-speed 1: 20 to 40
+#   Mid-speed 2: 40 to 60
+#	High-speed 1: 60 to 80 km/h
+#   High-speed 2: 80 to 150km/h
+
+bins = [0, 5, 20, 40, 60, 80, 150]
+
+labels = [
+    'walking',
+    'Low-speed',
+    'Mid-speed 1',
+    'Mid-speed 2',
+    'High-speed 1',
+    'High-speed 2'
+]
+speed_cols = ['mm_median_speed', 'mm_max_speed', 'c_median_speed', 'c_max_speed', 'f_median_speed', 'f_max_speed']
+
+for col in speed_cols:
+    speed_class[f'{col}_class'] = pd.cut(
+        speed_class[col],
+        bins=bins,
+        labels=labels,
+        right=False,
+        include_lowest=True
+    )
+
+speed_class.head()
+
+#%% export for later 
+speed_class.to_parquet(r'E:\paper2\Figures\dfs/speed_class_cleanedMax_150kmh.parquet')
+
+#%% look at histograms
+#%% multiple trajectory versions on one historgam
+import pandas as pd
+import matplotlib.pyplot as plt
+from matplotlib.ticker import PercentFormatter
+
+
+# Set larger font sizes globally
+plt.rcParams.update({
+    'font.size': 12,          # base font size
+    'axes.titlesize': 16,     # title
+    'axes.labelsize': 14,     # x/y labels
+    'xtick.labelsize': 12,    # x tick labels
+    'ytick.labelsize': 12,    # y tick labels
+    'legend.fontsize': 12,    # legend labels
+    'legend.title_fontsize': 14  # legend title
+})
+
+
+# --- Configuration ---
+speed_cols = ['mm_median_speed_class', 'c_median_speed_class', 'f_median_speed_class']
+col_labels = {
+    'mm_median_speed_class': 'map-matched',
+    'c_median_speed_class': 'cloaked',
+    'f_median_speed_class': 'filled'
+}
+
+# Ensure time_period is string
+speed_class['time_period'] = speed_class['time_period'].astype(str)
+
+# Get all unique speed classes
+classes = speed_class[speed_cols].stack().unique()
+palette = plt.get_cmap('Set2')
+colors = {cls: palette(i / len(classes)) for i, cls in enumerate(sorted(classes))}
+
+# --- Compute percentages ---
+percent_data = []
+time_periods = sorted(speed_class['time_period'].unique())
+
+for col in speed_cols:
+    for tp in time_periods:
+        subset = speed_class[speed_class['time_period'] == tp]
+        counts = subset[col].value_counts(normalize=True).sort_index()
+        for cls, pct in counts.items():
+            percent_data.append({
+                'time_period': tp,
+                'speed_type': col,
+                'speed_class': cls,
+                'percent': pct
+            })
+
+percent_df = pd.DataFrame(percent_data)
+
+# --- Plot grouped stacked bars ---
+fig, ax = plt.subplots(figsize=(14,6))
+bar_width = 0.25
+x = range(len(time_periods))
+
+for i, col in enumerate(speed_cols):
+    left = [pos + i*bar_width for pos in x]
+    bottom = [0]*len(time_periods)
+    
+    # Plot stacked bars
+    for cls in sorted(classes):
+        heights = percent_df[(percent_df['speed_type']==col) & (percent_df['speed_class']==cls)]['percent'].values
+        if len(heights) == 0:
+            heights = [0]*len(time_periods)
+        #ax.bar(left, heights, bar_width, bottom=bottom, label=cls if i==0 else "", color=colors[cls])
+        ax.bar(
+            left, 
+            heights, 
+            bar_width, 
+            bottom=bottom, 
+            label=cls if i==0 else "", 
+            color=colors[cls],
+            edgecolor='white',    # light outline
+            linewidth=0.8          # thickness of the outline
+        )
+        bottom = [b + h for b, h in zip(bottom, heights)]
+    
+    # Add vertical label above each bar
+    total_heights = []
+    for tp in time_periods:
+        total_h = percent_df[(percent_df['speed_type']==col) & (percent_df['time_period']==tp)]['percent'].sum()
+        total_heights.append(total_h)
+    
+    for l, total_h in zip(left, total_heights):
+        ax.text(
+            l + bar_width/2,       
+            total_h * 1.01,        
+            col_labels[col],       
+            ha='center',           
+            va='bottom',           
+            fontsize=12,
+            fontweight='bold',
+            rotation=90            
+        )
+
+# X-axis
+ax.set_xticks([pos + bar_width for pos in x])
+ax.set_xticklabels(time_periods)
+ax.yaxis.set_major_formatter(PercentFormatter(1.0))
+ax.set_xlabel('Time of day')
+ax.set_ylabel('Percentage of trajectory points')
+#ax.set_title('Percentage of Speed Classes by Time Period (Multiple Speed Columns)')
+
+# --- Legend underneath the plot ---
+handles, labels = ax.get_legend_handles_labels()
+by_label = dict(zip(labels, handles))
+ax.legend(
+    by_label.values(), 
+    by_label.keys(), 
+    title='Speed Class', 
+    loc='upper center', 
+    bbox_to_anchor=(0.5, -0.15),  # move below the axes
+    ncol=len(classes)              # all items in one row
+)
+
+plt.tight_layout()
+plt.show()
+
+
+
+#%% look at maximum speed per user
+import pandas as pd
+import matplotlib.pyplot as plt
+from matplotlib.ticker import PercentFormatter
+
+
+# Set larger font sizes globally
+plt.rcParams.update({
+    'font.size': 12,          # base font size
+    'axes.titlesize': 16,     # title
+    'axes.labelsize': 14,     # x/y labels
+    'xtick.labelsize': 12,    # x tick labels
+    'ytick.labelsize': 12,    # y tick labels
+    'legend.fontsize': 12,    # legend labels
+    'legend.title_fontsize': 14  # legend title
+})
+
+
+# --- Configuration ---
+speed_cols = ['mm_max_speed_class', 'c_max_speed_class', 'f_max_speed_class']
+col_labels = {
+    'mm_max_speed_class': 'map-matched',
+    'c_max_speed_class': 'cloaked',
+    'f_max_speed_class': 'filled'
+}
+
+# Ensure time_period is string
+speed_class['time_period'] = speed_class['time_period'].astype(str)
+
+# Get all unique speed classes
+classes = speed_class[speed_cols].stack().unique()
+palette = plt.get_cmap('Set2')
+colors = {cls: palette(i / len(classes)) for i, cls in enumerate(sorted(classes))}
+
+# --- Compute percentages ---
+percent_data = []
+time_periods = sorted(speed_class['time_period'].unique())
+
+for col in speed_cols:
+    for tp in time_periods:
+        subset = speed_class[speed_class['time_period'] == tp]
+        counts = subset[col].value_counts(normalize=True).sort_index()
+        for cls, pct in counts.items():
+            percent_data.append({
+                'time_period': tp,
+                'speed_type': col,
+                'speed_class': cls,
+                'percent': pct
+            })
+
+percent_df = pd.DataFrame(percent_data)
+
+# --- Plot grouped stacked bars ---
+fig, ax = plt.subplots(figsize=(14,6))
+bar_width = 0.25
+x = range(len(time_periods))
+
+for i, col in enumerate(speed_cols):
+    left = [pos + i*bar_width for pos in x]
+    bottom = [0]*len(time_periods)
+    
+    # Plot stacked bars
+    for cls in sorted(classes):
+        heights = percent_df[(percent_df['speed_type']==col) & (percent_df['speed_class']==cls)]['percent'].values
+        if len(heights) == 0:
+            heights = [0]*len(time_periods)
+        #ax.bar(left, heights, bar_width, bottom=bottom, label=cls if i==0 else "", color=colors[cls])
+        ax.bar(
+            left, 
+            heights, 
+            bar_width, 
+            bottom=bottom, 
+            label=cls if i==0 else "", 
+            color=colors[cls],
+            edgecolor='white',    # light outline
+            linewidth=0.8          # thickness of the outline
+        )
+        bottom = [b + h for b, h in zip(bottom, heights)]
+    
+    # Add vertical label above each bar
+    total_heights = []
+    for tp in time_periods:
+        total_h = percent_df[(percent_df['speed_type']==col) & (percent_df['time_period']==tp)]['percent'].sum()
+        total_heights.append(total_h)
+    
+    for l, total_h in zip(left, total_heights):
+        ax.text(
+            l + bar_width/2,       
+            total_h * 1.01,        
+            col_labels[col],       
+            ha='center',           
+            va='bottom',           
+            fontsize=12,
+            fontweight='bold',
+            rotation=90            
+        )
+
+# X-axis
+ax.set_xticks([pos + bar_width for pos in x])
+ax.set_xticklabels(time_periods)
+ax.yaxis.set_major_formatter(PercentFormatter(1.0))
+ax.set_xlabel('Time of day')
+ax.set_ylabel('Percentage of trajectory points')
+#ax.set_title('Percentage of Speed Classes by Time Period (Multiple Speed Columns)')
+
+# --- Legend underneath the plot ---
+handles, labels = ax.get_legend_handles_labels()
+by_label = dict(zip(labels, handles))
+ax.legend(
+    by_label.values(), 
+    by_label.keys(), 
+    title='Speed Class', 
+    loc='upper center', 
+    bbox_to_anchor=(0.5, -0.15),  # move below the axes
+    ncol=len(classes)              # all items in one row
+)
+
+plt.tight_layout()
+plt.show()
+
+
+
+
+
+
+#%%
+
+#%%
+################ ROAD NETWORK BASED METRICS ################
+#%% load data
+import geopandas as gpd
+import pandas as pd
+
+mapmatched_traj_speed = gpd.read_parquet(r'e:\paper2\Figures\dfs\mapomatched_traj_speed.parquet')
+cloaked_traj_speed = gpd.read_parquet(r'e:\paper2\Figures\dfs\cloaked_traj_speed.parquet')
+filled_traj_speed = gpd.read_parquet(r'e:\paper2\Figures\dfs\filled_traj_speed.parquet')
+
+filled_traj_speed['speed_kmh'] = filled_traj_speed['speed'] * 3.6
+
+# noise filtering: remove points over 150km/h
+mapmatched_traj_speed = mapmatched_traj_speed[mapmatched_traj_speed['speed_kmh'] <= 150].copy()
+cloaked_traj_speed = cloaked_traj_speed[cloaked_traj_speed['speed_kmh'] <= 150].copy()
+filled_traj_speed = filled_traj_speed[filled_traj_speed['speed_kmh'] <= 150].copy()
+
+# adding speed classifications
+filled_traj_speed['hour'] = pd.to_datetime(
+    filled_traj_speed['unix_timestamp'],
+    unit='s',
+    utc=True
+).dt.tz_convert('Pacific/Auckland').dt.hour
+
+# classify time of day
+def classify_hour(h):
+    if h >= 20 or h <= 6:
+        return 'Nighttime'
+    elif 7 <= h <= 9:
+        return 'Morning Peak'
+    elif 10 <= h <= 16:
+        return 'Flat Peak'
+    elif 17 <= h <= 19:
+        return 'Evening Peak'
+
+mapmatched_traj_speed['time_period'] = mapmatched_traj_speed['hour'].apply(classify_hour)
+cloaked_traj_speed['time_period'] = cloaked_traj_speed['hour'].apply(classify_hour)
+filled_traj_speed['time_period'] = filled_traj_speed['hour'].apply(classify_hour)
+
+
+#%% must align point to road segment - spatial join to edges. 
 
 
 
