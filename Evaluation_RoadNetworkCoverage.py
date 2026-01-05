@@ -12,6 +12,10 @@ gdf = gpd.read_parquet(r'e:\paper2\Figures\dfs\cloaked_traj_speed.parquet')
 #filled_traj_speed = gpd.read_parquet(r'e:\paper2\Figures\dfs\filled_traj_speed.parquet')
 #filled_traj_speed['speed_kmh'] = filled_traj_speed['speed'] * 3.6
 
+# must be in 2193 for spatialjoin and calculations in m
+gdf.to_crs(2193, inplace=True)
+print(gdf.crs)
+
 # noise filtering: remove points over 150km/h
 #mapmatched_traj_speed = mapmatched_traj_speed[mapmatched_traj_speed['speed_kmh'] <= 150].copy()
 gdf = gdf[gdf['speed_kmh'] <= 150].copy()
@@ -34,6 +38,7 @@ def classify_hour(h):
 #mapmatched_traj_speed['time_period'] = mapmatched_traj_speed['hour'].apply(classify_hour)
 gdf['time_period'] = gdf['hour'].apply(classify_hour)
 #filled_traj_speed['time_period'] = filled_traj_speed['hour'].apply(classify_hour)
+
 
 
 #%% must align point to road segment - spatial join to edges. 
@@ -60,23 +65,16 @@ gdf['time_period'] = gdf['hour'].apply(classify_hour)
 #edges_dissolved = gpd.read_parquet(r"D:\paper2\Data\Output\cloaking_2sig_100150\traj_cloaked_anotated_mapmatched\OriginDestination_CloakingAreas\NetworkShortestPath/edges_dissolved.parquet")
 
 #%% edges does not cover all of Auckland, so look at OSM network for NZ instead
+import geopandas as gpd
 osm_roads = gpd.read_file( r"d:\paper2\Data\extraData\Geofabrik\new-zealand-latest-free.shp\gis_osm_roads_free_1.shp")
+osm_roads.to_crs(2193, inplace=True) 
 
 print(osm_roads.head())
 print(osm_roads.crs)
 
 #%% find trajectory points on these roads 
-#%% trajectory points and roads must have the same crs
-osm_roads.to_crs(2193, inplace=True) 
-gdf.to_crs(2193, inplace=True)
-print(osm_roads.crs)
-print(gdf.crs)
-
-#%%
 gdf = gdf.reset_index(drop=True)
-gdf.head()
 
-#%%
 # --- Step 1: preserve original index as a column ---
 gdf["orig_index"] = gdf.index
 
@@ -94,17 +92,16 @@ nearest_r = gpd.sjoin_nearest(
     max_distance=100
 )
 
-#%% pick closest point
+# pick closest point
 # Step 1: remove NaNs in distance
 nearest_valid = nearest_r[nearest_r["dist_to_edge"].notna()]
 
 # Step 2: pick the row with minimum distance per orig_index
 nearest_min = nearest_valid.sort_values("dist_to_edge").drop_duplicates(subset="orig_index", keep="first")
 
-# Step 3: check uniqueness
-assert nearest_min["orig_index"].is_unique, "orig_index still has duplicates!"
+# debugging
+# assert nearest_min["orig_index"].is_unique, "orig_index still has duplicates!"
 
-#%%
 final_gdf = gdf.copy()
 final_gdf["osmid"] = None
 final_gdf["dist_to_edge"] = None
@@ -114,7 +111,6 @@ final_gdf["osmid"] = final_gdf["orig_index"].map(nearest_min.set_index("orig_ind
 final_gdf["dist_to_edge"] = final_gdf["orig_index"].map(nearest_min.set_index("orig_index")["dist_to_edge"])
 
 print(len(final_gdf), len(gdf))  # should match exactly
-print(final_gdf.head())
 
 #%%
 print(final_gdf["dist_to_edge"].median()) # 0.02
@@ -135,12 +131,41 @@ print(f"{col}: {notna_pct:.2f}% not NaN, {nan_pct:.2f}% NaN")
 #%% explore unmatched points in qgis
 final_gdf[final_gdf["dist_to_edge"].isna()].to_parquet(r'E:\paper2\Data\debugging/CloakedPointsNOtOnRoadAfterJoin_FullNetwork.parquet')
 
-
+#%% only keep points that have been assigned, i.e. nearest_min
+nearest_min.to_parquet(r'E:\paper2\Figures\RoadNetworkCoverage/claokedTraj_roadSegments.parquet')
 
 
 
 #%%(v)    Changes in ROAD NETWORK COVERAGE - by road segment
+# take geofabrik shapefile and clip it to Auckland
+#akl_boundary = gpd.read_file(r'e:\paper2\Data\Geometries\AucklandCouncilBoundary\AucklandCouncil.shp')
+#akl_boundary.to_crs(2193, inplace=True) 
 
+#osm_roads_akl = gpd.clip(osm_roads, akl_boundary)
+#print(len(osm_roads))
+#print(len(osm_roads_akl))
+
+# did this in Qgis, much faster
+import geopandas as gpd
+osm_roads_akl = gpd.read_file(r'e:\paper2\Data\Geometries\Geofabrik_roads_AklCouncilBoundary.gpkg')
+
+#%% load data
+cloaked_osm = gpd.read_parquet(r'E:\paper2\Figures\RoadNetworkCoverage/claokedTraj_roadSegments.parquet')
+
+#%% count trajectory points per road segment
+n_edge_cloaked_osm = (
+    cloaked_osm["osmid"]
+    .value_counts()
+    .rename("n_cloaked")
+    .reset_index()
+    .rename(columns={"osmid": "osm_id"})
+)
+
+n_edge_cloaked_osm.head()
+#%% add counts to road geometry
+n_edge_cloaked_osm_geom = osm_roads_akl.merge(n_edge_cloaked_osm, on='osm_id', how='left')# left because we want all roads
+n_edge_cloaked_osm_geom.head()
+#%% out of all the road segments in auckland, how many have a trajectory point on it?
 
 #%% (vi) CHANGES IN SPEED ON ROAD NETWORK
 
