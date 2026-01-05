@@ -73,6 +73,10 @@ print(osm_roads.crs)
 print(gdf.crs)
 
 #%%
+gdf = gdf.reset_index(drop=True)
+gdf.head()
+
+#%%
 # --- Step 1: preserve original index as a column ---
 gdf["orig_index"] = gdf.index
 
@@ -90,30 +94,27 @@ nearest_r = gpd.sjoin_nearest(
     max_distance=100
 )
 
-# --- Step 4: keep only rows with a valid distance ---
+#%% pick closest point
+# Step 1: remove NaNs in distance
 nearest_valid = nearest_r[nearest_r["dist_to_edge"].notna()]
 
-# --- Step 5: get the closest road per original point ---
-nearest_min = nearest_valid.loc[
-    nearest_valid.groupby("orig_index")["dist_to_edge"].idxmin()
-]
+# Step 2: pick the row with minimum distance per orig_index
+nearest_min = nearest_valid.sort_values("dist_to_edge").drop_duplicates(subset="orig_index", keep="first")
 
-# --- Step 6: create final GeoDataFrame with one row per point ---
+# Step 3: check uniqueness
+assert nearest_min["orig_index"].is_unique, "orig_index still has duplicates!"
+
+#%%
 final_gdf = gdf.copy()
 final_gdf["osmid"] = None
 final_gdf["dist_to_edge"] = None
 
-#%% Assign matched values
-#final_gdf.loc[nearest_min["orig_index"], "osmid"] = nearest_min["osmid"].values
-#final_gdf.loc[nearest_min["orig_index"], "dist_to_edge"] = nearest_min["dist_to_edge"].values
-# Map from orig_index → osmid using .map()
+# Step 4: assign safely using .map()
 final_gdf["osmid"] = final_gdf["orig_index"].map(nearest_min.set_index("orig_index")["osmid"])
 final_gdf["dist_to_edge"] = final_gdf["orig_index"].map(nearest_min.set_index("orig_index")["dist_to_edge"])
 
-# --- Done ---
 print(len(final_gdf), len(gdf))  # should match exactly
 print(final_gdf.head())
-
 
 #%%
 print(final_gdf["dist_to_edge"].median()) # 0.02
