@@ -155,3 +155,165 @@ inconsistent.empty # True! points have been assigned the same osmid!!!
 #%% must now get this osmid for the synthetic trajectories
 # requires synthetic trajectoires to have a road name column
 # (and ideally the original point_id, but not necesarrily)
+# look at this one, created 6 mins before the release version
+import geopandas as gpd
+filled_t = gpd.read_parquet(r'e:\paper2\Data\shortestpath_output\syntheticTrajPoints\traj_filled_baseline_ShiftedTimestamps_gapAware.parquet')
+filled_t.columns # has match_roadnmane and pointd_id
+
+# these trajectories do not hae a speed column yet. the speed_mps is for synthetic trajectories only
+
+#%% get osmid column first
+points_assigned = assign_best_osmid(
+    filled_t,
+    osm_roads_akl,
+    point_id_col='point_id',
+    road_name_point_col='match_roadname',  
+    road_name_road_col='name'        
+) # finished after 14 minutes!
+
+print(len(points_assigned))
+print(len(filled_t))
+#%% then update point_ids accordingly and keep track of original point_d
+#%% fill uid, lat and long are updated later
+# same tid_subid = same uid
+# could also seperate uid from tid
+points_assigned['uid'] = (
+    points_assigned.groupby('tid_subid')['uid']
+      .transform(lambda s: s.ffill().bfill())
+)
+print(points_assigned.uid.isna().any())
+
+#%% get final point id
+points_assigned['pt_seq'] = points_assigned.groupby('tid_subid').cumcount() + 1
+points_assigned['final_point_id'] = (
+    points_assigned['uid'].astype(str)
+    + '_'
+    + points_assigned['unix_timestamp_final'].astype(str)
+    + '_'
+    + points_assigned['pt_seq'].astype(str)
+)
+
+#%% updating column names
+points_assigned = points_assigned.rename(columns={'point_id': 'orig_point_id', 'unix_timestamp': 'orig_unix_timestamp'})
+points_assigned = points_assigned.rename(columns={'final_point_id': 'point_id', 'unix_timestamp_final': 'unix_timestamp'})
+
+#%% reduce columns
+traj_filled_release = points_assigned[['uid', 'orig_unix_timestamp', 'unix_timestamp', 'orig_point_id', 'point_id', 'tid_subid', 'match_geometry', 'speed_mps', 'speed_source', 'unix_timestamp_shifted', 'overlap_time_gap_sec', 'match_roadname', 'osmid_best']].copy()
+
+#%% match_geometry - rename to geometry
+traj_filled_release = traj_filled_release.rename(columns={'match_geometry': 'geometry'})
+traj_filled_release = traj_filled_release.set_geometry('geometry')
+traj_filled_release.crs
+#%% update lat and lng columns
+traj_filled_release = traj_filled_release.to_crs(4326)
+print(traj_filled_release.crs)
+# these are the map-matched geometries!
+traj_filled_release['lng_4326'] = traj_filled_release.geometry.x 
+traj_filled_release['lat_4326'] = traj_filled_release.geometry.y
+traj_filled_release = traj_filled_release.to_crs(2193)
+print(traj_filled_release.crs)
+traj_filled_release.head()
+
+#%% export just in case
+traj_filled_release.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/filled_origPointId.parquet')
+traj_filled_release.to_parquet(r'E:\paper2\Data\shortestpath_output\syntheticTrajPoints/filled_origPointId.parquet')
+
+
+
+#%% then calculate speed, remove points with speeds over 150kmh
+#prep df
+import pandas as pd
+
+import movingpandas as mpd
+import warnings
+warnings.filterwarnings("ignore")
+mpd.show_versions()
+
+# TrajectoryCollection requires CRS in meters and timestamp as datetime
+traj_filled_release['unix_timestamp_dt'] = pd.to_datetime(traj_filled_release['unix_timestamp'], unit='s')
+traj_filled_release['unix_timestamp_dt'] = traj_filled_release['unix_timestamp_dt'].dt.tz_localize('UTC').dt.tz_convert('Pacific/Auckland')
+
+
+#%%
+traj_collection = mpd.TrajectoryCollection(traj_filled_release, "tid_subid", t="unix_timestamp_dt")
+print(traj_collection) # TrajectoryCollection with 19021 trajectories 
+
+#%% calculate speed and length
+%%time
+traj_collection.add_speed(
+    overwrite=True,  # overwrite existing speed column if present
+    col_name='filled_speed_mps'  # col name is still speed
+)
+
+#CPU times: total: 10min 15s
+#Wall time: 10min 25s
+#%%
+traj_filled_release_speed = traj_collection.to_point_gdf()
+traj_filled_release_speed = traj_filled_release_speed.reset_index()
+traj_filled_release_speed.head()
+
+#%% what is my median speed?
+print(traj_filled_release_speed.speed.median()) #6.9 = 25km/h
+print(traj_filled_release_speed.speed.min()) # 0
+print(traj_filled_release_speed.speed.max()) #9446 = 34,005.6 km/h
+
+#%% look at high speeds
+# Convert m/s → km/h
+traj_filled_release_speed['speed_kmh'] = traj_filled_release_speed['speed'] * 3.6
+
+traj_filled_release_speed[traj_filled_release_speed['speed_kmh']> 150] #24,328  rows
+
+#%% export as backup
+traj_filled_release_speed.to_parquet(r'E:\paper2\Figures\dfs/filled_traj_speed_osmid.parquet')
+
+
+
+
+#%% calculate trajectory length
+import pandas as pd
+
+traj_stats_filled = []
+
+for traj in traj_collection.trajectories:
+    traj_stats_filled.append({
+        'tid_subid': traj.id,      # trajectory ID (from obj_id_col)
+        'filled_length_m': traj.get_length()  # total distance in meters
+    })
+
+traj_lengths_df_filled = pd.DataFrame(traj_stats_filled)
+
+
+#%%
+traj_lengths_df_filled.to_parquet(r'E:\paper2\Figures\dfs/filled_traj_length_6Jan.parquet')
+
+
+#%% add length to traj df
+print(len(traj_filled_release_speed))
+traj_filled_release_speed_length = traj_filled_release_speed.merge(traj_lengths_df_filled, on='tid_subid')
+print(len(traj_filled_release_speed_length))
+
+#%% rename columns
+traj_filled_release_speed_length = traj_filled_release_speed_length.rename(columns={
+    'length_m': 'filled_length_m',
+    'speed': 'filled_speed',
+    'speed_kmh': 'filled_speed_kmh'
+})
+traj_filled_release_speed_length.head()
+
+
+#%% look at high speeds again
+total_points = len(traj_filled_release_speed_length)
+points_over_150 = len(traj_filled_release_speed_length[traj_filled_release_speed_length['filled_speed_kmh'] > 150])
+
+percentage = (points_over_150 / total_points) * 100
+print(percentage) #0.33%
+
+#%%
+traj_filled_release_speed_length.to_parquet(r'E:\paper2\Figures\dfs/filled_traj_speedLength_osmid.parquet')
+
+#%% now only keep the ones under 150kmh
+traj_filled_release_speed_length150 = traj_filled_release_speed_length150[traj_filled_release_speed_length150['filled_speed_kmh']<= 150]
+traj_filled_release_speed_length150.to_parquet(r'E:\paper2\Figures\dfs/filled_traj_speedLength_osmid_u150kmh.parquet')
+
+
+
