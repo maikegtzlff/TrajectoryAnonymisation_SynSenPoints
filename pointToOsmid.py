@@ -312,8 +312,7 @@ print(percentage) #0.33%
 traj_filled_release_speed_length.to_parquet(r'E:\paper2\Figures\dfs/filled_traj_speedLength_osmid.parquet')
 
 #%% now only keep the ones under 150kmh
-traj_filled_release_speed_length150 = traj_filled_release_speed_length150[traj_filled_release_speed_length150['filled_speed_kmh']<= 150]
-traj_filled_release_speed_length150.to_parquet(r'E:\paper2\Figures\dfs/filled_traj_speedLength_osmid_u150kmh.parquet')
-
+traj_filled_release_speed_length150 = traj_filled_release_speed_length[traj_filled_release_speed_length['filled_speed_kmh']<= 150]
+traj_filled_release_speed_length150.to_parquet(r'E:\paper2\Data\trajectories\tpointsOnOsmid/filled_150kmh_onOsmid.parquet')
 
 
