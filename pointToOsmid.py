@@ -51,9 +51,12 @@ def assign_best_osmid(points_gdf, roads_gdf,
                       point_id_col='point_id', 
                       road_name_point_col=None, 
                       road_name_road_col='road_name', 
-                      distance_col='dist_to_edge'):
+                      distance_col='dist_to_edge',
+                      max_dist =100):
     """
     Assigns exactly one osmid per point based on nearest road and optional road name matching.
+    Assign exactly one osmid per point if within max_dist (meters).
+    Points farther away remain unassigned (NaN).
     
     Parameters
     ----------
@@ -80,7 +83,8 @@ def assign_best_osmid(points_gdf, roads_gdf,
     nearest = gpd.sjoin_nearest(
         points_gdf, roads_gdf,
         distance_col=distance_col,
-        how='left'
+        how='left', 
+        max_distance= max_dist
     )
 
     # Step 2: optional road name match
@@ -101,7 +105,7 @@ def assign_best_osmid(points_gdf, roads_gdf,
 
     # Step 5: merge back to original points
     result = points_gdf.merge(
-        best_match[[point_id_col, 'osm_id']],
+        best_match[[point_id_col, 'osm_id', distance_col]],
         on=point_id_col,
         how='left'
     ).rename(columns={'osm_id':'osmid_best'})
