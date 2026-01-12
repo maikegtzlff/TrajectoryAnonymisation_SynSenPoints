@@ -1,3 +1,14 @@
+#%% COMMENT 12 Jan
+# this is the final shortest path code
+# things to improve on:
+# key, attr = list(edge_dicts.items())[0] - problematic if there are multiple parallel edges between u and v (e.g., opposite directions), as only picking the first one!
+# instead find the shortest edge:
+# key, attr = min(edge_dicts.items(), key=lambda item: item[1].get("length", float("inf")))
+
+
+#################################
+
+
 #%% load data
 import geopandas as gpd
 from joblib import load
@@ -308,6 +319,7 @@ shortestpath_gdf_cleaned["noSegmentMissing"] = (
 ) | shortestpath_gdf_cleaned["next_u"].isna()
 # results
 shortestpath_gdf_cleaned["noSegmentMissing"].unique() # only expected True
+
 
 
 
