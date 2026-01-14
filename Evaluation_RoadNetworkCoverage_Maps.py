@@ -675,13 +675,13 @@ import matplotlib.patches as mpatches
 # prep mm_rep_speed_kmh_median
 speed_bins = [0, 5, 20, 30, 50, 70, 80, 110, float("inf")]
 speed_labels = [
-    "0–5",
-    ">5–20",
-    ">20–30",
-    ">30–50",
-    ">50–70",
-    ">70–80",
-    ">80–110",
+    "0 to 5",
+    ">5 to 20",
+    ">20 to 30",
+    ">30 to 50",
+    ">50 to 70",
+    ">70 to 80",
+    ">80 to 110",
     ">110"
 ]
 
@@ -702,23 +702,14 @@ speed_colors = {
 }
 
 
-#%% annotated legend
-# %%
+#%%
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 from matplotlib.gridspec import GridSpec
 
-fig = plt.figure(figsize=(18, 14))
+import numpy as np
 
-#gs = GridSpec(
-#    2, 2,
-#    height_ratios=[2.2, 1],
-#    hspace=0.15,
-#    wspace=0.05
-#)
-#ax_top = fig.add_subplot(gs[0, :])   # Top map spans both columns
-#ax_bl1 = fig.add_subplot(gs[1, 0])
-#ax_bl2 = fig.add_subplot(gs[1, 1])
+fig = plt.figure(figsize=(18, 14))
 
 gs = GridSpec(
     2, 4,               # 2 rows, 4 columns
@@ -783,11 +774,11 @@ ax_top.set_axis_off()
 # Annotate legend: arrows + annotations for selected bins
 # -------------------
 
-highlight_labels = [">20–30", ">30–50", ">50–70", ">110"]
+highlight_labels = [">20 to 30", ">30 to 50", ">50 to 70", ">110"]
 callout_text = {
-    ">20–30": "90% chance of survival at 30km/h",
-    ">30–50": "20% chance of survival at 50km/h",
-    ">50–70": "0% chance of survival at 60km/h",
+    ">20 to 30": "90% chance of survival at 30km/h",
+    ">30 to 50": "20% chance of survival at 50km/h",
+    ">50 to 70": "0% chance of survival at 60km/h",
     ">110": "over the legal speed limit"
 }
 
@@ -820,20 +811,74 @@ for text in legend_texts:
 
 
 # -------------------
-# BOTTOM MAPS: baseline only
+# BOTTOM MAPS: 
 # -------------------
 
-for ax in [ax_bl1, ax_bl2]:
-    all_roads_isthmus_speeds.plot(
-        ax=ax,
-        color="lightgrey",
-        linewidth=0.3,
-        alpha=1
-    )
-    ax.set_axis_off()
+# Bottom left: baseline + new layer
+all_roads_isthmus_speeds.plot(
+    ax=ax_bl1,
+    color="lightgrey",
+    linewidth=0.3,
+    alpha=1,
+    zorder=1
+)
 
-ax_bl1.set_title("All roads (baseline)", fontsize=12)
+# NEW LAYER: plot on top of baseline
+import pandas as pd
+import geopandas as gpd
+
+# Column to classify:
+col = "diff_mm_rep_speed_kmh_median_to_c_pct_mapping"
+# Define bins
+bins = [-np.inf, -10, -5, 0, 0.00001, 5.00001, 10, np.inf]
+labels = ["-10 and greater", "-10 to <-5", "-5 to <0", "no change", ">0 to 5", ">5 to 10", ">10 and greater"]
+
+# Assign colors to labels (your palette)
+colors = ["#8c510a", "#d8b365", "#f6e8c3", "#f5f5f5", "#c7eae5", "#5ab4ac", "#01665e"]
+# Create a new column for the classification
+all_roads_isthmus_speeds["diff_mm_rep_speed_kmh_median_to_c_pct_mapping_class"] = pd.cut(all_roads_isthmus_speeds[col], bins=bins, labels=labels, include_lowest=True)
+# pd.cut default is right+True --> right edge is included, left egde excldued
+
+#plot new layer
+for label, color in zip(labels, colors):
+    subset = all_roads_isthmus_speeds[all_roads_isthmus_speeds["diff_mm_rep_speed_kmh_median_to_c_pct_mapping_class"] == label]
+    subset.plot(
+        ax=ax_bl1,
+        color=color,
+        linewidth=1.5,
+        alpha=0.8,
+        zorder=2
+    )
+
+ax_bl1.set_axis_off()
+ax_bl1.set_title("After cloaking", fontsize=12)
+
+
+
+
+# Bottom right: baseline only
+all_roads_isthmus_speeds.plot(
+    ax=ax_bl2,
+    color="lightgrey",
+    linewidth=0.3,
+    alpha=1
+)
+ax_bl2.set_axis_off()
 ax_bl2.set_title("All roads (baseline)", fontsize=12)
+
+# add legend for change
+patches = [mpatches.Patch(color=c, label=l) for c, l in zip(colors, labels)]
+fig.legend(
+    handles=patches,
+    title="Change (%) in speed compared to map-matched trajectories",
+    loc="lower center",      # bottom center of figure
+    ncol=7,                  # number of columns in the legend (one per color)
+    fontsize=12,             # legend text
+    title_fontsize=14,
+    bbox_to_anchor=(0.5, 0.02),  # adjust vertical position under figure
+    frameon=False             # optional: remove box
+)
+
 
 plt.show()
 
