@@ -570,10 +570,68 @@ speed_stats["incident_change_median_filled"] = np.select(conditions_filled_85, c
 
 speed_stats.head()
 
+
+
+
+
+
+
+
+
 #%% calcualte difference in speed on road segment
+import numpy as np
+
+# Define the sets of columns to process
+column_groups = [
+    ("mm_rep_speed_kmh_median", "c_rep_speed_kmh_median", "f_rep_speed_kmh_median"),
+    ("mm_rep_speed_kmh_p15", "c_rep_speed_kmh_p15", "f_rep_speed_kmh_p15"),
+    ("mm_rep_speed_kmh_p85", "c_rep_speed_kmh_p85", "f_rep_speed_kmh_p85"),
+    ("mm_rep_speed_kmh_std", "c_rep_speed_kmh_std", "f_rep_speed_kmh_std")
+]
+
+for mm_col, c_col, f_col in column_groups:
+    # Absolute difference (km/h)
+    speed_stats[f"diff_{mm_col}_to_c_kmh"] = speed_stats[c_col] - speed_stats[mm_col]
+    speed_stats[f"diff_{mm_col}_to_f_kmh"] = speed_stats[f_col] - speed_stats[mm_col]
+
+    # Percentage difference
+    speed_stats[f"diff_{mm_col}_to_c_pct"] = (speed_stats[c_col] - speed_stats[mm_col]) / speed_stats[mm_col] * 100
+    speed_stats[f"diff_{mm_col}_to_f_pct"] = (speed_stats[f_col] - speed_stats[mm_col]) / speed_stats[mm_col] * 100
+
+    # Mapping for visualization: handle mm=0 & inf
+    speed_stats[f"diff_{mm_col}_to_c_pct_mapping"] = np.where(
+        (speed_stats[mm_col] == 0) & (speed_stats[f"diff_{mm_col}_to_c_kmh"] == 0),
+        0,  # special case: mm=0 and no change → 0%
+        np.where(
+            np.isinf(speed_stats[f"diff_{mm_col}_to_c_pct"]),
+            999,  # inf → 999
+            speed_stats[f"diff_{mm_col}_to_c_pct"]
+        )
+    )
+
+    speed_stats[f"diff_{mm_col}_to_f_pct_mapping"] = np.where(
+        (speed_stats[mm_col] == 0) & (speed_stats[f"diff_{mm_col}_to_f_kmh"] == 0),
+        0,  # special case: mm=0 and no change → 0%
+        np.where(
+            np.isinf(speed_stats[f"diff_{mm_col}_to_f_pct"]),
+            999,  # inf → 999
+            speed_stats[f"diff_{mm_col}_to_f_pct"]
+        )
+    )
 
 
+# check if cleaning worked - worked
+#print(np.isinf(speed_stats["diff_mm_to_f_pct_mapping"]).any())
+#speed_stats[(speed_stats["mm_rep_speed_kmh_median"] == 0) & (speed_stats["diff_mm_to_f_kmh"] == 0)]
 
+# should be able to map these based on classifications in notes
+# must add geometries first
+
+speed_stats.head()
+
+#%% Mapping speeds and speeding incidents
+
+#%% then, find road segments within 1km walking distance from schools
 
 
 #%% only look at data within the Auckland isthimus - for maps
@@ -590,7 +648,5 @@ all_roads_akl_speeds.head()
 
 
 
-
-#
 
 
