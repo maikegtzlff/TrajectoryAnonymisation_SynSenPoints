@@ -292,6 +292,17 @@ speed_stats.head()
 std_cols = [col for col in speed_stats.columns if col.endswith('_std')]
 speed_stats[std_cols] = speed_stats[std_cols].fillna(0)
 
+#%% but mot when n is 0
+n_cols = [col for col in speed_stats.columns if col.endswith('_n')]
+import numpy as np
+
+for std_col in std_cols:
+    prefix = std_col.replace('_std', '')
+    n_col = f"{prefix}_n"
+    
+    if n_col in speed_stats.columns:
+        speed_stats.loc[speed_stats[n_col] == 0, std_col] = np.nan
+
 
 
 #%% export these aggregate statistics per osmid - based on median tid speed on osmid
@@ -299,7 +310,7 @@ speed_stats.to_parquet(r'E:\paper2\Figures\RoadNetworkCoverage/final/Speed_TrajR
 #%%
 import pandas as pd
 speed_stats = pd.read_parquet(r'E:\paper2\Figures\RoadNetworkCoverage/final/Speed_TrajReleases_MedianSpeedOnEdge_AggregatedToEdge.parquet')
-
+speed_stats.head()
 
 #%%
 speed_stats.columns
@@ -393,6 +404,129 @@ plt.show()
 
 
 
+
+
+
+
+#%% want some stats on all road segments before clipping down 
+# add maxspeed data
+nz_roads = gpd.read_file(r'd:\paper2\Data\extraData\Geofabrik\new-zealand-latest-free.shp\gis_osm_roads_free_1.shp')
+
+# only keep columns of interes: osm_id and maxspeed
+nz_roads = nz_roads[["osm_id", "maxspeed"]].copy()
+nz_roads["osmid_final"] = nz_roads.pop("osm_id").astype("int64")
+print(nz_roads.dtypes)
+nz_roads.head()
+
+#%% add max speed to speed stats
+speed_stats = speed_stats.merge(nz_roads, on="osmid_final", how='left')
+speed_stats
+
+
+#%% Classify speeding incidents
+#%% speeding incidents = 3km/h over speed limit
+import numpy as np
+
+cols_to_check = {
+    "mm_rep_speed_kmh_median": "mm_median",
+    "mm_rep_speed_kmh_p85": "mm_p85",
+    "c_rep_speed_kmh_median": "c_median",
+    "c_rep_speed_kmh_p85": "c_p85",
+    "f_rep_speed_kmh_median": "f_median",
+    "f_rep_speed_kmh_p85": "f_p85",
+}
+
+for col, label in cols_to_check.items():
+    new_col_name = f"{label}_over_maxspeed"
+    speed_stats[new_col_name] = speed_stats[col] >= speed_stats["maxspeed"] + 3
+
+
+speed_stats.head()
+
+#%% look at road segments with speeding incidents
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+
+cols = [
+    "mm_median_over_maxspeed",
+    "mm_p85_over_maxspeed",
+    "c_median_over_maxspeed",
+    "c_p85_over_maxspeed",
+    "f_median_over_maxspeed",
+    "f_p85_over_maxspeed",
+]
+
+# Proportion of True
+prop = speed_stats[cols].mean()
+
+df = prop.reset_index()
+df.columns = ["metric", "value"]
+
+# Parse method + statistic
+df["method"] = df["metric"].str.extract(r"^(mm|c|f)")
+df["stat"] = df["metric"].str.extract(r"(median|p85)")
+
+method_map = {
+    "mm": "Map-matched",
+    "c": "Cloaked",
+    "f": "Filled"
+}
+
+df["method"] = df["method"].map(method_map)
+
+#%%bar_order = ["Map-matched", "Cloaked", "Filled"]
+colors = ['#6baed6', '#3182bd', '#08519c']
+
+stats = ["median", "p85"]
+x = np.arange(len(stats))
+width = 0.25
+
+plt.figure(figsize=(8, 5))
+
+for i, method in enumerate(bar_order):
+    vals = (
+        df[df["method"] == method]
+        .set_index("stat")
+        .loc[stats, "value"]
+    )
+    bars = plt.bar(
+        x + i * width,
+        vals,
+        width,
+        label=method,
+        color=colors[i]
+    )
+    
+    # Add labels
+    for bar in bars:
+        height = bar.get_height()
+        plt.text(
+            bar.get_x() + bar.get_width() / 2,
+            height,
+            f"{height:.0%}",
+            ha="center",
+            va="bottom",
+            fontsize=9
+        )
+
+plt.xticks(x + width, ["Median speed (km/h)", "85th percentile speed (km/h)"])
+plt.ylabel("Proportion of road segments over speed limit")
+plt.legend(title="Trajectory release")
+plt.tight_layout()
+plt.savefig(r"E:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge/Average_Median_tidSpeedOnEdge_SpeedingIncident.png", dpi=300, bbox_inches='tight')
+
+plt.show()
+
+
+
+
+#%% calcualte difference in speed on road segment
+
+
+
+
+
 #%% only look at data within the Auckland isthimus - for maps
 #%% add counts to road geometry
 #osm_roads_akl = gpd.read_file(r'e:\paper2\Data\Geometries\Geofabrik_roads_AklCouncilBoundary.gpkg')
@@ -407,22 +541,6 @@ all_roads_akl_speeds.head()
 # median, max and 85th percentile in relation to maxspeed + 3
 # speeding incident classified as True or False
 
-#%% speeding incidents = 3km/h over speed limit
-import numpy as np
-
-# List of columns to compare to maxspeed
-cols_to_check = ["mm_median_speed_kmh", "mm_max_speed_kmh", "mm_85th_percentile"]
-
-# Loop over each column and create a new boolean column
-for col in cols_to_check:
-    new_col_name = col.replace("mm_", "").replace("_kmh", "") + "_over_max_mm"
-    all_roads_akl_speeds[new_col_name] = np.where(
-        all_roads_akl_speeds[col] >= all_roads_akl_speeds["maxspeed"] + 3,
-        True,
-        False
-    )
-
-all_roads_akl_speeds.head()
 
 #%%
 # List of columns to compare to maxspeed
