@@ -667,9 +667,12 @@ all_roads_isthmus_speeds.columns
 #diff_mm_rep_speed_kmh_median_to_f_pct_mapping
 
 import pandas as pd
+import numpy as np
+
 import matplotlib.pyplot as plt
 import matplotlib as mpl
 import matplotlib.patches as mpatches
+from matplotlib.gridspec import GridSpec
 
 
 # prep mm_rep_speed_kmh_median
@@ -702,13 +705,8 @@ speed_colors = {
 }
 
 
-#%%
-import matplotlib.pyplot as plt
-import matplotlib.patches as mpatches
-from matplotlib.gridspec import GridSpec
 
-import numpy as np
-
+# plotting
 fig = plt.figure(figsize=(18, 14))
 
 gs = GridSpec(
@@ -834,7 +832,9 @@ bins = [-np.inf, -10, -5, 0, 0.00001, 5.00001, 10, np.inf]
 labels = ["-10 and greater", "-10 to <-5", "-5 to <0", "no change", ">0 to 5", ">5 to 10", ">10 and greater"]
 
 # Assign colors to labels (your palette)
-colors = ["#8c510a", "#d8b365", "#f6e8c3", "#f5f5f5", "#c7eae5", "#5ab4ac", "#01665e"]
+#colors = ["#8c510a", "#d8b365", "#f6e8c3", "#f5f5f5", "#c7eae5", "#5ab4ac", "#01665e"]
+colors = ["#8c510a", "#d8b365", "#f6e8c3", "red", "#c7eae5", "#5ab4ac", "#01665e"]
+
 # Create a new column for the classification
 all_roads_isthmus_speeds["diff_mm_rep_speed_kmh_median_to_c_pct_mapping_class"] = pd.cut(all_roads_isthmus_speeds[col], bins=bins, labels=labels, include_lowest=True)
 # pd.cut default is right+True --> right edge is included, left egde excldued
@@ -856,15 +856,39 @@ ax_bl1.set_title("After cloaking", fontsize=12)
 
 
 
-# Bottom right: baseline only
+
+
+# Bottom right: change after filling cloaking gaps
 all_roads_isthmus_speeds.plot(
     ax=ax_bl2,
     color="lightgrey",
     linewidth=0.3,
     alpha=1
 )
+
+# Column to classify:
+col = "diff_mm_rep_speed_kmh_median_to_f_pct_mapping"
+# same bins and colors as before
+# Create a new column for the classification
+all_roads_isthmus_speeds["diff_mm_rep_speed_kmh_median_to_f_pct_mapping_class"] = pd.cut(all_roads_isthmus_speeds[col], bins=bins, labels=labels, include_lowest=True)
+
+#plot new layer
+for label, color in zip(labels, colors):
+    subset = all_roads_isthmus_speeds[all_roads_isthmus_speeds["diff_mm_rep_speed_kmh_median_to_f_pct_mapping_class"] == label]
+    subset.plot(
+        ax=ax_bl2,
+        color=color,
+        linewidth=1.5,
+        alpha=0.8,
+        zorder=2
+    )
+
 ax_bl2.set_axis_off()
-ax_bl2.set_title("All roads (baseline)", fontsize=12)
+ax_bl2.set_title("After filling cloaking gaps", fontsize=12)
+
+
+
+
 
 # add legend for change
 patches = [mpatches.Patch(color=c, label=l) for c, l in zip(colors, labels)]
@@ -879,21 +903,51 @@ fig.legend(
     frameon=False             # optional: remove box
 )
 
+#fig.savefig(r"E:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge/MedianSpeed_Changes.png", dpi=300,bbox_inches="tight")
 
 plt.show()
 
-# (b) change in 85th percentile speed
+
+
+
+#%% (b) change in 85th percentile speed
 #mm_rep_speed_kmh_p85
 #diff_mm_rep_speed_kmh_p85_to_c_pct_mapping
 #diff_mm_rep_speed_kmh_p85_to_f_pct_mapping
 
-# (c) change in 15th percentile speed
+from Functions_evaluation_maps import plot_speedchange_maps
+#import importlib
+#importlib.reload(plot_speedchange_maps)
+
+plot_speedchange_maps(
+    gdf=all_roads_isthmus_speeds,
+    top_col="mm_rep_speed_kmh_p85",
+    bl_col="diff_mm_rep_speed_kmh_p85_to_c_pct_mapping",
+    br_col="diff_mm_rep_speed_kmh_p85_to_f_pct_mapping",
+    statspeed = "85th percentile"#,
+    #bottom_legend_title="Change (%) in speed compared to map-matched trajectories",
+    #save_path=r"e:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge\p85thSpeed_Changes.png"
+    #no_change_color="red"
+)
+
+
+
+
+#%% (c) change in 15th percentile speed
 #mm_rep_speed_kmh_p15
 #diff_mm_rep_speed_kmh_p15_to_c_pct_mapping
 #diff_mm_rep_speed_kmh_p15_to_f_pct_mapping
 
-
-
+plot_speedchange_maps(
+    gdf=all_roads_isthmus_speeds,
+    top_col="mm_rep_speed_kmh_p15",
+    bl_col="diff_mm_rep_speed_kmh_p15_to_c_pct_mapping",
+    br_col="diff_mm_rep_speed_kmh_p15_to_f_pct_mapping",
+    statspeed = "15th percentile",
+    #bottom_legend_title="Change (%) in speed compared to map-matched trajectories",
+    #save_path=r"e:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge\p85thSpeed_Changes.png"
+    no_change_color="red"
+)
 
 
 #%% then, find road segments within 1km walking distance from schools
