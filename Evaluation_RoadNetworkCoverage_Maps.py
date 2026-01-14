@@ -629,22 +629,231 @@ for mm_col, c_col, f_col in column_groups:
 
 speed_stats.head()
 
+#%% EXPORT THIS DF
+speed_stats.to_parquet(r'E:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge/FINAL_speed_stats_basedOnTidMedianOnEdge.parquet')
+#%%
+import geopandas as gpd
+import pandas as pd
+speed_stats = pd.read_parquet(r'E:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge/FINAL_speed_stats_basedOnTidMedianOnEdge.parquet')
+
+#%% look at speed data on different map scales:
+# 
+#%% only look at data within the Auckland isthimus - for maps
+# add counts to road geometry
+# (1)
+# (2) osm_roads_akl = gpd.read_file(r'e:\paper2\Data\Geometries\Geofabrik_roads_AklCouncilBoundary.gpkg')
+# (3) isthmus only for maps - clipped in Qgis
+osm_roads_isthmus = gpd.read_file(r'e:\paper2\Figures\RoadNetworkCoverage\Geofabrik_roads_isthmus.gpkg')
+osm_roads_isthmus["osm_id"] = osm_roads_isthmus["osm_id"].astype("int64")
+osm_roads_isthmus.to_crs(2193, inplace=True) 
+
+speed_stats.rename(columns={"osmid_final": "osm_id"}, inplace=True)
+all_roads_isthmus_speeds = osm_roads_isthmus.merge(speed_stats, on='osm_id', how="left")
+all_roads_isthmus_speeds.head() 
+
+
 #%% Mapping speeds and speeding incidents
+all_roads_isthmus_speeds.columns
+
+#%% first map: CHANGE IN SPEED ON ROAD SEGMENTS in PER CENT
+
+# map on the left: map-matched median speed 
+# map in the middle: cloaked vs map-matched
+# map on the right: filled vs map-matched
+
+# (a) change in median speed
+#mm_rep_speed_kmh_median
+#diff_mm_rep_speed_kmh_median_to_c_pct_mapping
+#diff_mm_rep_speed_kmh_median_to_f_pct_mapping
+
+import pandas as pd
+import matplotlib.pyplot as plt
+import matplotlib as mpl
+import matplotlib.patches as mpatches
+
+
+# prep mm_rep_speed_kmh_median
+speed_bins = [0, 5, 20, 30, 50, 70, 80, 110, float("inf")]
+speed_labels = [
+    "0–5",
+    ">5–20",
+    ">20–30",
+    ">30–50",
+    ">50–70",
+    ">70–80",
+    ">80–110",
+    ">110"
+]
+
+all_roads_isthmus_speeds["speed_class"] = pd.cut(
+    all_roads_isthmus_speeds["mm_rep_speed_kmh_median"],
+    bins=speed_bins,
+    labels=speed_labels,
+    include_lowest=True
+)
+
+# colour ramp
+n_classes = len(speed_labels)
+viridis = mpl.cm.get_cmap("viridis", n_classes)
+
+speed_colors = {
+    label: viridis(i)
+    for i, label in enumerate(speed_labels)
+}
+
+
+#%% annotated legend
+# %%
+import matplotlib.pyplot as plt
+import matplotlib.patches as mpatches
+from matplotlib.gridspec import GridSpec
+
+fig = plt.figure(figsize=(18, 14))
+
+#gs = GridSpec(
+#    2, 2,
+#    height_ratios=[2.2, 1],
+#    hspace=0.15,
+#    wspace=0.05
+#)
+#ax_top = fig.add_subplot(gs[0, :])   # Top map spans both columns
+#ax_bl1 = fig.add_subplot(gs[1, 0])
+#ax_bl2 = fig.add_subplot(gs[1, 1])
+
+gs = GridSpec(
+    2, 4,               # 2 rows, 4 columns
+    height_ratios=[2.2, 1.5],
+    wspace=0.05,
+    hspace=0.15
+)
+
+ax_top = fig.add_subplot(gs[0, :3]) # top map spans first 3 columns
+ax_bl1 = fig.add_subplot(gs[1, :2]) # bottom left map spans first 2 columns
+ax_bl2 = fig.add_subplot(gs[1, 2:]) # bottom right map spans last 2 columns 
+
+# -------------------
+# TOP MAP: speed map
+# -------------------
+
+# Base layer
+all_roads_isthmus_speeds.plot(
+    ax=ax_top,
+    color="lightgrey",
+    linewidth=0.3,
+    alpha=1,
+    zorder=1
+)
+
+# Speed layer
+for label, color in speed_colors.items():
+    subset = all_roads_isthmus_speeds[
+        all_roads_isthmus_speeds["speed_class"] == label
+    ]
+    subset.plot(
+        ax=ax_top,
+        color=color,
+        linewidth=1.4,
+        zorder=2
+    )
+
+# Legend
+base_patch = mpatches.Patch(
+    color="lightgrey",
+    label="no data"
+)
+
+speed_patches = [
+    mpatches.Patch(color=speed_colors[label], label=label)
+    for label in speed_colors.keys()
+]
+
+legend = ax_top.legend(
+    handles=[base_patch] + speed_patches,
+    title="Median speed (km/h)",
+    loc="center right",
+    bbox_to_anchor=(1.15, 0.5),
+    fontsize=16,          # legend item text
+    title_fontsize=18     # legend title
+)
+
+ax_top.set_title("Median map-matched speed", fontsize=16)
+ax_top.set_axis_off()
+
+# -------------------
+# Annotate legend: arrows + annotations for selected bins
+# -------------------
+
+highlight_labels = [">20–30", ">30–50", ">50–70", ">110"]
+callout_text = {
+    ">20–30": "90% chance of survival at 30km/h",
+    ">30–50": "20% chance of survival at 50km/h",
+    ">50–70": "0% chance of survival at 60km/h",
+    ">110": "over the legal speed limit"
+}
+
+# Force a draw so we can compute legend positions
+fig.canvas.draw()
+
+legend_texts = legend.get_texts()
+
+for text in legend_texts:
+    label = text.get_text()
+    if label in highlight_labels:
+        # Get bounding box of the text in display coordinates
+        bbox = text.get_window_extent(renderer=fig.canvas.get_renderer())
+        # Convert to figure coordinates
+        bbox_fig = bbox.transformed(fig.transFigure.inverted())
+
+        # Add arrow + annotation (no rectangle)
+        ax_top.annotate(
+            callout_text[label],
+            xy=(bbox_fig.x1, bbox_fig.y0 + bbox_fig.height / 2),
+            xytext=(bbox_fig.x1 + 0.04, bbox_fig.y0 + bbox_fig.height / 2),
+            xycoords=fig.transFigure,
+            textcoords=fig.transFigure,
+            fontsize=16,
+            ha="left",
+            va="center",
+            arrowprops=dict(arrowstyle="->", lw=1),
+            zorder=100
+        )
+
+
+# -------------------
+# BOTTOM MAPS: baseline only
+# -------------------
+
+for ax in [ax_bl1, ax_bl2]:
+    all_roads_isthmus_speeds.plot(
+        ax=ax,
+        color="lightgrey",
+        linewidth=0.3,
+        alpha=1
+    )
+    ax.set_axis_off()
+
+ax_bl1.set_title("All roads (baseline)", fontsize=12)
+ax_bl2.set_title("All roads (baseline)", fontsize=12)
+
+plt.show()
+
+# (b) change in 85th percentile speed
+#mm_rep_speed_kmh_p85
+#diff_mm_rep_speed_kmh_p85_to_c_pct_mapping
+#diff_mm_rep_speed_kmh_p85_to_f_pct_mapping
+
+# (c) change in 15th percentile speed
+#mm_rep_speed_kmh_p15
+#diff_mm_rep_speed_kmh_p15_to_c_pct_mapping
+#diff_mm_rep_speed_kmh_p15_to_f_pct_mapping
+
+
+
+
 
 #%% then, find road segments within 1km walking distance from schools
 
 
-#%% only look at data within the Auckland isthimus - for maps
-#%% add counts to road geometry
-#osm_roads_akl = gpd.read_file(r'e:\paper2\Data\Geometries\Geofabrik_roads_AklCouncilBoundary.gpkg')
-# isthmus only for maps - clipped in Qgis
-osm_roads_akl = gpd.read_file(r'e:\paper2\Figures\RoadNetworkCoverage\Geofabrik_roads_isthmus.gpkg')
-osm_roads_akl["osm_id"] = osm_roads_akl["osm_id"].astype("int64")
-osm_roads_akl.to_crs(2193, inplace=True) 
-
-speed_stats.rename(columns={"osmid_final": "osm_id"}, inplace=True)
-all_roads_akl_speeds = osm_roads_akl.merge(speed_stats, on='osm_id', how="left")
-all_roads_akl_speeds.head() 
 
 
 
