@@ -186,8 +186,6 @@ speed_tid_onEdge.to_parquet(r'E:\paper2\Figures\RoadNetworkCoverage/final/Speed_
 
 
 
-
-
 #%% 
 import pandas as pd
 speed_tid_onEdge = pd.read_parquet(r'E:\paper2\Figures\RoadNetworkCoverage/final/Speed_TrajReleases_MedianSpeedOnEdge.parquet')
@@ -228,7 +226,8 @@ plt.style.use('ggplot')
 # order bars
 bar_order = ["Map-matched", "Cloaked", "Filled"]
 colors = ['#6baed6', '#3182bd', '#08519c']
-#%%
+
+
 fig, axes = plt.subplots(1, 3, figsize=(15, 5), sharey=True)
 
 xlabels = ["Median speed (km/h)", "85th Percentile (km/h)", "Std Dev (km/h)"]
@@ -252,72 +251,148 @@ plt.show()
 
 
 
+#%% now look at scaterplots: 85th percentile of median tid speed on each edge
+# i.e., one scatter point per osm edge id with the 85th percentile on that edge
 
-#%% SPEED ON ROAD SEGMENT - by point level data
-# how do I want to look at speed on segment?
-mm_speed_stats = mapmatched_gdf.groupby("osmid_final")["speed_kmh"].agg(
-    mm_median_speed_kmh="median",
-    mm_mean_speed_kmh="mean",
-    mm_max_speed_kmh="max",
-    mm_std_speed_kmh="std",
-    mm_85th_percentile=lambda x: np.percentile(x, 85),
-    n_mapmatched="count"
-).reset_index()
+#%% SPEED ON ROAD SEGMENT
+import numpy as np
+import pandas as pd
 
+# List of columns to aggregate
+speed_cols = ["mm_rep_speed_kmh", "c_rep_speed_kmh", "f_rep_speed_kmh"]
 
-c_speed_stats = cloaked_gdf.groupby("osmid_final")["speed_kmh"].agg(
-    c_median_speed_kmh="median",
-    c_mean_speed_kmh="mean",
-    c_max_speed_kmh="max",
-    c_85th_percentile=lambda x: np.percentile(x, 85),
-    c_std_speed_kmh="std",
-    n_cloaked="count"
-).reset_index()
+# Safe percentile function
+def safe_percentile(x, q):
+    x = x.dropna()
+    return np.percentile(x, q) if len(x) > 0 else np.nan
 
+# Build aggregation dictionary dynamically
+agg_dict = {}
+for col in speed_cols:
+    agg_dict[col] = [
+        ("median", "median"),
+        ("p15", lambda x: safe_percentile(x, 15)),
+        ("p85", lambda x: safe_percentile(x, 85)),
+        ("mean", "mean"),
+        ("std", "std"),
+        ("n", "count")
+    ]
 
-filled_gdf['speed_kmh'] = filled_gdf['filled_speed_kmh'].copy()
-f_speed_stats = filled_gdf.groupby("osmid_final")["speed_kmh"].agg(
-    f_median_speed_kmh="median",
-    f_mean_speed_kmh="mean",
-    f_max_speed_kmh="max",
-    f_85th_percentile=lambda x: np.percentile(x, 85),
-    f_std_speed_kmh="std",
-    n_filled="count"
-).reset_index()
+# Perform groupby and aggregation
+speed_stats = speed_tid_onEdge.groupby("osmid_final").agg(agg_dict)
 
+# Flatten multi-level columns
+speed_stats.columns = [f"{col}_{stat}" for col, stat in speed_stats.columns]
 
-speed_stats = mm_speed_stats.merge(c_speed_stats, on='osmid_final', how='left') # left because we only want osmids that had speed originally
-speed_stats = speed_stats.merge(f_speed_stats, on='osmid_final', how='left')
+# Reset index for a clean dataframe
+speed_stats = speed_stats.reset_index()
 speed_stats.head()
 
-
-
-#%% std for all mapmatched data
-print('std of speed by point in km/h: ', round(mapmatched_gdf.speed_kmh.std(),2))
-print('mean of median road segment speed: ', round(mm_speed_stats.mm_median_speed_kmh.mean(),2))
-print('median of median road segment speed: ', round(mm_speed_stats.mm_median_speed_kmh.median(),2))
-print('max of median road segment speed: ', round(mm_speed_stats.mm_median_speed_kmh.max(),2))
-print('percentiles of map-macthed speeds')
-import numpy as np
-mm_speed_stats_medianspeedosmid_percentile = mm_speed_stats["mm_median_speed_kmh"].quantile([0.50, 0.75, 0.90])
-print(mm_speed_stats_medianspeedosmid_percentile)
+#%% fill na std with 0
+std_cols = [col for col in speed_stats.columns if col.endswith('_std')]
+speed_stats[std_cols] = speed_stats[std_cols].fillna(0)
 
 
 
-
-
-
-
-print('\ncloaked')
-print('median of median road segment speed: ', round(c_speed_stats.c_median_speed_kmh.median(),2))
-print('max of median road segment speed: ', round(c_speed_stats.c_median_speed_kmh.max(),2))
-
-print('\nfilled')
-print('median of median road segment speed: ', round(f_speed_stats.f_median_speed_kmh.median(),2))
-print('max of median road segment speed: ', round(f_speed_stats.f_median_speed_kmh.max(),2))
+#%% export these aggregate statistics per osmid - based on median tid speed on osmid
+speed_stats.to_parquet(r'E:\paper2\Figures\RoadNetworkCoverage/final/Speed_TrajReleases_MedianSpeedOnEdge_AggregatedToEdge.parquet')
+#%%
+import pandas as pd
+speed_stats = pd.read_parquet(r'E:\paper2\Figures\RoadNetworkCoverage/final/Speed_TrajReleases_MedianSpeedOnEdge_AggregatedToEdge.parquet')
 
 
 #%%
+speed_stats.columns
+
+#%% make scatterplot
+import matplotlib.pyplot as plt
+import numpy as np
+from scipy.stats import pearsonr
+
+def scatter_with_regression(ax, x, y, color='blue', xlabel='', ylabel='', title=''):
+    # Drop NaNs for safety
+    mask = np.isfinite(x) & np.isfinite(y)
+    x_clean = x[mask]
+    y_clean = y[mask]
+
+    ax.scatter(x_clean, y_clean, alpha=0.6, color=color)
+
+    if len(x_clean) > 1:
+        # Linear regression
+        m, b = np.polyfit(x_clean, y_clean, 1)
+        ax.plot(x_clean, m*x_clean + b, color='black')
+
+        # Pearson correlation
+        r, _ = pearsonr(x_clean, y_clean)
+        # Display equation and r on plot
+        ax.text(0.05, 0.95,
+                f'y = {m:.2f}x + {b:.2f}\nr = {r:.2f}',
+                transform=ax.transAxes,
+                fontsize=10,
+                verticalalignment='top',
+                bbox=dict(facecolor='white', alpha=0.5, edgecolor='none'))
+
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    ax.set_title(title)
+
+# Create figure with 2 subplots
+fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+
+# MM vs C
+scatter_with_regression(
+    axes[0],
+    speed_stats['mm_rep_speed_kmh_p85'].values, # independent on x
+    speed_stats['c_rep_speed_kmh_p85'].values, # dependedn on y
+    color='#3182bd', # same colour as in bar plot
+    xlabel='Map-matched 85th percentile speed (km/h)',
+    ylabel='Cloaked 85th percentile speed (km/h)',
+)
+
+# MM vs F
+scatter_with_regression(
+    axes[1],
+    speed_stats['mm_rep_speed_kmh_p85'].values,
+    speed_stats['f_rep_speed_kmh_p85'].values,
+    color='#08519c',
+    xlabel='Map-matched 85th percentile speed (km/h)',
+    ylabel='Filled 85th percentile speed (km/h)',
+)
+
+plt.tight_layout()
+plt.savefig(r"E:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge/85th_Median_tidSpeedOnEdge_stats_scatter.png", dpi=300, bbox_inches='tight')
+plt.show()
+
+#%% same for median speed
+# Create figure with 2 subplots
+fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+
+# MM vs C
+scatter_with_regression(
+    axes[0],
+    speed_stats['mm_rep_speed_kmh_median'].values, # independent on x
+    speed_stats['c_rep_speed_kmh_median'].values, # dependedn on y
+    color='#3182bd', # same colour as in bar plot
+    xlabel='Map-matched median speed (km/h)',
+    ylabel='Cloaked median speed (km/h)',
+)
+
+# MM vs F
+scatter_with_regression(
+    axes[1],
+    speed_stats['mm_rep_speed_kmh_median'].values,
+    speed_stats['c_rep_speed_kmh_median'].values,
+    color='#08519c',
+    xlabel='Map-matched median speed (km/h)',
+    ylabel='Filled median speed (km/h)',
+)
+
+plt.tight_layout()
+plt.savefig(r"E:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge/Median_Median_tidSpeedOnEdge_stats_scatter.png", dpi=300, bbox_inches='tight')
+plt.show()
+
+
+
 #%% only look at data within the Auckland isthimus - for maps
 #%% add counts to road geometry
 #osm_roads_akl = gpd.read_file(r'e:\paper2\Data\Geometries\Geofabrik_roads_AklCouncilBoundary.gpkg')
