@@ -519,7 +519,56 @@ plt.savefig(r"E:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge/Averag
 plt.show()
 
 
+#%% look at change in speeding incidents
 
+# Define corresponding choices
+choices = ["no change", "false positive", "false negative"]
+
+# Define conditions
+conditions_cloaked_median = [
+    #all_roads_akl_speeds["85th_percentile_over_max_mm"] == all_roads_akl_speeds["85th_percentile_over_max_c"],  # same
+    (speed_stats["mm_median_over_maxspeed"] == True) & (speed_stats["c_median_over_maxspeed"] == True),  # speeding before and after
+    (speed_stats["c_median_over_maxspeed"] == True) & (speed_stats["mm_median_over_maxspeed"] == False),
+    (speed_stats["c_median_over_maxspeed"] == False) & (speed_stats["mm_median_over_maxspeed"] == True)
+]
+# Create new column
+speed_stats["incident_change_median_cloaked"] = np.select(conditions_cloaked_median, choices, default="other")
+
+
+# Define conditions
+conditions_filled_median = [
+    #all_roads_akl_speeds["85th_percentile_over_max_mm"] == all_roads_akl_speeds["85th_percentile_over_max_c"],  # same
+    (speed_stats["mm_median_over_maxspeed"] == True) & (speed_stats["f_median_over_maxspeed"] == True),  # speeding before and after
+    (speed_stats["f_median_over_maxspeed"] == True) & (speed_stats["mm_median_over_maxspeed"] == False),
+    (speed_stats["f_median_over_maxspeed"] == False) & (speed_stats["mm_median_over_maxspeed"] == True)
+]
+# Create new column
+speed_stats["incident_change_median_filled"] = np.select(conditions_filled_median, choices, default="other")
+
+
+
+# Define conditions
+conditions_cloaked_85 = [
+    #all_roads_akl_speeds["85th_percentile_over_max_mm"] == all_roads_akl_speeds["85th_percentile_over_max_c"],  # same
+    (speed_stats["mm_p85_over_maxspeed"] == True) & (speed_stats["c_median_over_maxspeed"] == True),  # speeding before and after
+    (speed_stats["c_p85_over_maxspeed"] == True) & (speed_stats["c_p85_over_maxspeed"] == False),
+    (speed_stats["c_p85_over_maxspeed"] == False) & (speed_stats["c_p85_over_maxspeed"] == True)
+]
+# Create new column
+speed_stats["incident_change_median_cloaked"] = np.select(conditions_cloaked_85, choices, default="other")
+
+
+# Define conditions
+conditions_filled_85 = [
+    #all_roads_akl_speeds["85th_percentile_over_max_mm"] == all_roads_akl_speeds["85th_percentile_over_max_c"],  # same
+    (speed_stats["mm_p85_over_maxspeed"] == True) & (speed_stats["f_p85_over_maxspeed"] == True),  # speeding before and after
+    (speed_stats["f_p85_over_maxspeed"] == True) & (speed_stats["mm_p85_over_maxspeed"] == False),
+    (speed_stats["f_p85_over_maxspeed"] == False) & (speed_stats["mm_p85_over_maxspeed"] == True)
+]
+# Create new column
+speed_stats["incident_change_median_filled"] = np.select(conditions_filled_85, choices, default="other")
+
+speed_stats.head()
 
 #%% calcualte difference in speed on road segment
 
@@ -538,59 +587,10 @@ osm_roads_akl.to_crs(2193, inplace=True)
 speed_stats.rename(columns={"osmid_final": "osm_id"}, inplace=True)
 all_roads_akl_speeds = osm_roads_akl.merge(speed_stats, on='osm_id', how="left")
 all_roads_akl_speeds.head() 
-# median, max and 85th percentile in relation to maxspeed + 3
-# speeding incident classified as True or False
-
-
-#%%
-# List of columns to compare to maxspeed
-cols_to_check = ["c_median_speed_kmh", "c_max_speed_kmh", "c_85th_percentile"]
-
-# Loop over each column and create a new boolean column
-for col in cols_to_check:
-    new_col_name = col.replace("c_", "").replace("_kmh", "") + "_over_max_c"
-    all_roads_akl_speeds[new_col_name] = np.where(
-        all_roads_akl_speeds[col] >= all_roads_akl_speeds["maxspeed"] + 3,
-        True,
-        False
-    )
-
-cols_to_check = ["f_median_speed_kmh", "f_max_speed_kmh", "f_85th_percentile"]
-
-# Loop over each column and create a new boolean column
-for col in cols_to_check:
-    new_col_name = col.replace("f_", "").replace("_kmh", "") + "_over_max_f"
-    all_roads_akl_speeds[new_col_name] = np.where(
-        all_roads_akl_speeds[col] >= all_roads_akl_speeds["maxspeed"] + 3,
-        True,
-        False
-    )
-
-all_roads_akl_speeds.head()
-
-#%% look at change in speeding incidents
-import numpy as np
-
-# Define conditions
-conditions = [
-    #all_roads_akl_speeds["85th_percentile_over_max_mm"] == all_roads_akl_speeds["85th_percentile_over_max_c"],  # same
-    (all_roads_akl_speeds["85th_percentile_over_max_mm"] == True) & (all_roads_akl_speeds["85th_percentile_over_max_c"] == True),  # speeding before and after
-    (all_roads_akl_speeds["85th_percentile_over_max_c"] == True) & (all_roads_akl_speeds["85th_percentile_over_max_mm"] == False),
-    (all_roads_akl_speeds["85th_percentile_over_max_c"] == False) & (all_roads_akl_speeds["85th_percentile_over_max_mm"] == True)
-]
-
-# Define corresponding choices
-choices = [
-    "no change",
-    "false positive",
-    "false negative"
-]
-
-# Create new column
-all_roads_akl_speeds["incident_change_85th_cloaked"] = np.select(conditions, choices, default="other")
 
 
 
 
-#%% map this quickly in qgis
-all_roads_akl_speeds.to_parquet(r"E:\paper2\Figures\RoadNetworkCoverage\speeding_incidents/speedingIncidents_mm.parquet")
+#
+
+
