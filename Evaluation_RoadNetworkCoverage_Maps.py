@@ -13,7 +13,247 @@ mapmatched_gdf = mapmatched_gdf.to_crs(2193)
 cloaked_gdf = cloaked_gdf.to_crs(2193)
 filled_gdf = filled_gdf.to_crs(2193)
 
-#%% SPEED ON ROAD SEGMENT
+#%% run some statistics on overall speed, not by segment
+
+
+# look at 15th, 50th and 85th percentile and STD
+
+#%% look at 10mph pace
+import numpy as np
+
+def speed_pace(speeds, pace_width=15, step=0.5, min_speed=None):
+    """
+    Calculate the speed pace (e.g. 15 km/h pace) for a 1D array of speeds.
+
+    Parameters
+    ----------
+    speeds : array-like
+        One speed per vehicle (or per trip–segment), in km/h.
+    pace_width : float, default 15
+        Width of the pace window in km/h.
+    step : float, default 0.5
+        Step size for sliding the window (km/h).
+    min_speed : float or None, default None
+        Optional lower cutoff to exclude very low speeds (e.g. stops).
+
+    Returns
+    -------
+    pace_lo : float
+        Lower bound of the pace (km/h).
+    pace_hi : float
+        Upper bound of the pace (km/h).
+    pct_in_pace : float
+        Percentage of observations within the pace.
+    """
+
+    speeds = np.asarray(speeds, dtype=float)
+    speeds = speeds[~np.isnan(speeds)]
+
+    if min_speed is not None:
+        speeds = speeds[speeds >= min_speed]
+
+    if len(speeds) == 0:
+        return np.nan, np.nan, np.nan
+
+    best_lo, best_hi, best_count = np.nan, np.nan, 0
+
+    lo_vals = np.arange(
+        speeds.min(),
+        speeds.max() - pace_width + step,
+        step
+    )
+
+    for lo in lo_vals:
+        hi = lo + pace_width
+        count = ((speeds >= lo) & (speeds <= hi)).sum()
+        if count > best_count:
+            best_lo, best_hi, best_count = lo, hi, count
+
+    pct_in_pace = best_count / len(speeds) * 100
+
+    return round(best_lo,2), round(best_hi,2), round(pct_in_pace,2)
+
+#%% 10mph pace for map-macthed
+speed_pace(mapmatched_gdf.speed_kmh.to_numpy())# (np.float64(0.0), np.float64(15.0), np.float64(61.393757266508885))
+
+# (mapmatched_gdf["speed_kmh"] <= 1).mean() 
+# np.float64(0.4661465866004885)
+
+#%% for map-macthed over 5kmh
+speed_pace(mapmatched_gdf.speed_kmh.to_numpy(), min_speed=5)
+# (np.float64(5.0000264566959505),  np.float64(20.00002645669595),  np.float64(21.534583358114507))
+
+#%%
+
+#%%
+trip_segment_speed = (
+    mapmatched_gdf
+    .groupby(["tid_subid", "osmid_final"], as_index=False)
+    .agg(
+        rep_speed_kmh=("speed_kmh", "median"),
+        n_points=("speed_kmh", "size")
+    )
+)
+
+#%%
+trip_segment_speed.head()
+#%%
+print(speed_pace(trip_segment_speed.rep_speed_kmh.to_numpy()))
+print(speed_pace(trip_segment_speed.rep_speed_kmh.to_numpy(), min_speed=5))
+
+
+
+
+
+#%%
+round(((trip_segment_speed["rep_speed_kmh"] <= 1).mean())*100,2)
+#round(((mapmatched_gdf["speed_kmh"] <= 1).mean())*100,2)
+
+
+#%%
+import numpy as np
+
+#speeds = trip_segment_speed_mm["rep_speed_kmh"]
+#speeds = mapmatched_gdf["speed_kmh"]
+
+#speeds = cloaked_gdf["speed_kmh"]
+#print((cloaked_gdf["speed_kmh"] <= 1).mean())
+
+#speeds = filled_gdf["speed_kmh"]
+
+speeds = trip_segment_speed["rep_speed_kmh"]
+speeds = speeds[speeds>=5]
+
+agg_stats = {
+    "15th_percentile": round(np.percentile(speeds, 15),2),
+    "median_speed_kmh": round(np.median(speeds),2),
+    "85th_percentile": round(np.percentile(speeds, 85),2),
+    "max_speed_kmh": round(speeds.max(),2),
+    "mean_speed_kmh": round(speeds.mean(),2),
+    "std_speed_kmh": round(speeds.std(),2),
+    "n": len(speeds)
+}
+
+agg_stats
+
+#%%
+print(speed_pace(filled_gdf.speed_kmh.to_numpy()))
+print(speed_pace(filled_gdf.speed_kmh.to_numpy(), min_speed=5))
+
+
+
+
+
+
+
+
+##########################################################################
+#%% look at one representative speed per trip and road segment instead (for 10mph pace)
+import pandas as pd
+
+def agg_with_prefix(df, prefix):
+    return (
+        df.groupby(["tid_subid", "osmid_final"], as_index=False)
+          .agg(
+              rep_speed_kmh=("speed_kmh", "median"),
+              n_points=("speed_kmh", "size")
+          )
+          .rename(columns={
+              "rep_speed_kmh": f"{prefix}_rep_speed_kmh",
+              "n_points": f"{prefix}_n_points"
+          })
+    )
+
+mapmatched_gdf_agg = agg_with_prefix(mapmatched_gdf, "mm")
+cloaked_gdf_agg = agg_with_prefix(cloaked_gdf, "c")
+filled_gdf_agg = agg_with_prefix(filled_gdf, "f")
+
+from functools import reduce
+
+# Merge all three on ["tid_subid", "osmid_final"]
+dfs_to_merge = [mapmatched_gdf_agg, cloaked_gdf_agg, filled_gdf_agg]
+
+speed_tid_onEdge = reduce(lambda left, right: pd.merge(left, right, on=["tid_subid", "osmid_final"], how="outer"), dfs_to_merge)
+speed_tid_onEdge.head()
+
+#%% are there nan speeds? - yes
+print(speed_tid_onEdge.mm_rep_speed_kmh.isna().any())
+print(speed_tid_onEdge.c_rep_speed_kmh.isna().any())
+print(speed_tid_onEdge.f_rep_speed_kmh.isna().any())
+
+#%% export these speeds
+speed_tid_onEdge.to_parquet(r'E:\paper2\Figures\RoadNetworkCoverage/final/Speed_TrajReleases_MedianSpeedOnEdge.parquet')
+
+
+
+
+
+#%% 
+import pandas as pd
+speed_tid_onEdge = pd.read_parquet(r'E:\paper2\Figures\RoadNetworkCoverage/final/Speed_TrajReleases_MedianSpeedOnEdge.parquet')
+
+#%% make a figure to represent speed averages
+print(round(speed_tid_onEdge.mm_rep_speed_kmh.mean(),2))
+print(round(speed_tid_onEdge.c_rep_speed_kmh.mean(),2))
+print(round(speed_tid_onEdge.f_rep_speed_kmh.mean(),2))
+
+#%% 
+import pandas as pd
+import matplotlib.pyplot as plt
+import numpy as np
+
+# Calculate statistics
+stats = pd.DataFrame({
+    "Median": [
+        speed_tid_onEdge["mm_rep_speed_kmh"].median(),
+        speed_tid_onEdge["c_rep_speed_kmh"].median(),
+        speed_tid_onEdge["f_rep_speed_kmh"].median()
+    ],
+    "85th Percentile": [
+        np.nanpercentile(speed_tid_onEdge["mm_rep_speed_kmh"], 85),
+        np.nanpercentile(speed_tid_onEdge["c_rep_speed_kmh"], 85),
+        np.nanpercentile(speed_tid_onEdge["f_rep_speed_kmh"], 85)
+    ],
+    "Std Dev": [
+        speed_tid_onEdge["mm_rep_speed_kmh"].std(),
+        speed_tid_onEdge["c_rep_speed_kmh"].std(),
+        speed_tid_onEdge["f_rep_speed_kmh"].std()
+    ]
+}, index=["Map-matched", "Cloaked", "Filled"])
+
+
+# apply ggplot style
+plt.style.use('ggplot')
+
+# order bars
+bar_order = ["Map-matched", "Cloaked", "Filled"]
+colors = ['#6baed6', '#3182bd', '#08519c']
+#%%
+fig, axes = plt.subplots(1, 3, figsize=(15, 5), sharey=True)
+
+xlabels = ["Median speed (km/h)", "85th Percentile (km/h)", "Std Dev (km/h)"]
+
+for i, col in enumerate(stats.columns):
+    axes[i].barh(bar_order, stats.loc[bar_order, col], color=colors, edgecolor='black')  # black edges like ggplot
+    #axes[i].set_title(col, fontsize=18, fontweight='bold')
+    axes[i].set_xlabel(xlabels[i], fontsize=16)  
+    axes[i].tick_params(axis='y', labelsize=16)
+    axes[i].tick_params(axis='x', labelsize=12)
+    axes[i].invert_yaxis()  # Map-matched at top
+    
+    # Value labels
+    for j, value in enumerate(stats.loc[bar_order, col]):
+        #axes[i].text(value + 0.1, j, f"{value:.2f}", va='center', fontsize=16)
+        axes[i].text(value - 0.5, j, f"{value:.2f}", va='center', ha='right', color='white', fontsize=16, fontweight='bold')
+
+plt.tight_layout()
+plt.savefig(r"E:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge/Median_tidSpeedOnEdge_stats.png", dpi=300, bbox_inches='tight')
+plt.show()
+
+
+
+
+#%% SPEED ON ROAD SEGMENT - by point level data
 # how do I want to look at speed on segment?
 mm_speed_stats = mapmatched_gdf.groupby("osmid_final")["speed_kmh"].agg(
     mm_median_speed_kmh="median",
