@@ -657,6 +657,10 @@ all_roads_isthmus_speeds.columns
 
 #%% first map: CHANGE IN SPEED ON ROAD SEGMENTS in PER CENT
 
+from Functions_evaluation_maps import plot_speedchange_maps
+#import importlib
+#importlib.reload(plot_speedchange_maps)
+
 # map on the left: map-matched median speed 
 # map in the middle: cloaked vs map-matched
 # map on the right: filled vs map-matched
@@ -666,248 +670,16 @@ all_roads_isthmus_speeds.columns
 #diff_mm_rep_speed_kmh_median_to_c_pct_mapping
 #diff_mm_rep_speed_kmh_median_to_f_pct_mapping
 
-import pandas as pd
-import numpy as np
-
-import matplotlib.pyplot as plt
-import matplotlib as mpl
-import matplotlib.patches as mpatches
-from matplotlib.gridspec import GridSpec
-
-
-# prep mm_rep_speed_kmh_median
-speed_bins = [0, 5, 20, 30, 50, 70, 80, 110, float("inf")]
-speed_labels = [
-    "0 to 5",
-    ">5 to 20",
-    ">20 to 30",
-    ">30 to 50",
-    ">50 to 70",
-    ">70 to 80",
-    ">80 to 110",
-    ">110"
-]
-
-all_roads_isthmus_speeds["speed_class"] = pd.cut(
-    all_roads_isthmus_speeds["mm_rep_speed_kmh_median"],
-    bins=speed_bins,
-    labels=speed_labels,
-    include_lowest=True
+plot_speedchange_maps(
+    gdf=all_roads_isthmus_speeds,
+    top_col="mm_rep_speed_kmh_median",
+    bl_col="diff_mm_rep_speed_kmh_median_to_c_pct_mapping",
+    br_col="diff_mm_rep_speed_kmh_median_to_f_pct_mapping",
+    statspeed = "median"#,
+    #bottom_legend_title="Change (%) in speed compared to map-matched trajectories",
+    #save_path=r"e:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge\p85thSpeed_Changes.png"
+    #no_change_color="red"
 )
-
-# colour ramp
-n_classes = len(speed_labels)
-viridis = mpl.cm.get_cmap("viridis", n_classes)
-
-speed_colors = {
-    label: viridis(i)
-    for i, label in enumerate(speed_labels)
-}
-
-
-
-# plotting
-fig = plt.figure(figsize=(18, 14))
-
-gs = GridSpec(
-    2, 4,               # 2 rows, 4 columns
-    height_ratios=[2.2, 1.5],
-    wspace=0.05,
-    hspace=0.15
-)
-
-ax_top = fig.add_subplot(gs[0, :3]) # top map spans first 3 columns
-ax_bl1 = fig.add_subplot(gs[1, :2]) # bottom left map spans first 2 columns
-ax_bl2 = fig.add_subplot(gs[1, 2:]) # bottom right map spans last 2 columns 
-
-# -------------------
-# TOP MAP: speed map
-# -------------------
-
-# Base layer
-all_roads_isthmus_speeds.plot(
-    ax=ax_top,
-    color="lightgrey",
-    linewidth=0.3,
-    alpha=1,
-    zorder=1
-)
-
-# Speed layer
-for label, color in speed_colors.items():
-    subset = all_roads_isthmus_speeds[
-        all_roads_isthmus_speeds["speed_class"] == label
-    ]
-    subset.plot(
-        ax=ax_top,
-        color=color,
-        linewidth=1.4,
-        zorder=2
-    )
-
-# Legend
-base_patch = mpatches.Patch(
-    color="lightgrey",
-    label="no data"
-)
-
-speed_patches = [
-    mpatches.Patch(color=speed_colors[label], label=label)
-    for label in speed_colors.keys()
-]
-
-legend = ax_top.legend(
-    handles=[base_patch] + speed_patches,
-    title="Median speed (km/h)",
-    loc="center right",
-    bbox_to_anchor=(1.15, 0.5),
-    fontsize=16,          # legend item text
-    title_fontsize=18     # legend title
-)
-
-ax_top.set_title("Median map-matched speed", fontsize=16)
-ax_top.set_axis_off()
-
-# -------------------
-# Annotate legend: arrows + annotations for selected bins
-# -------------------
-
-highlight_labels = [">20 to 30", ">30 to 50", ">50 to 70", ">110"]
-callout_text = {
-    ">20 to 30": "90% chance of survival at 30km/h",
-    ">30 to 50": "20% chance of survival at 50km/h",
-    ">50 to 70": "0% chance of survival at 60km/h",
-    ">110": "over the legal speed limit"
-}
-
-# Force a draw so we can compute legend positions
-fig.canvas.draw()
-
-legend_texts = legend.get_texts()
-
-for text in legend_texts:
-    label = text.get_text()
-    if label in highlight_labels:
-        # Get bounding box of the text in display coordinates
-        bbox = text.get_window_extent(renderer=fig.canvas.get_renderer())
-        # Convert to figure coordinates
-        bbox_fig = bbox.transformed(fig.transFigure.inverted())
-
-        # Add arrow + annotation (no rectangle)
-        ax_top.annotate(
-            callout_text[label],
-            xy=(bbox_fig.x1, bbox_fig.y0 + bbox_fig.height / 2),
-            xytext=(bbox_fig.x1 + 0.04, bbox_fig.y0 + bbox_fig.height / 2),
-            xycoords=fig.transFigure,
-            textcoords=fig.transFigure,
-            fontsize=16,
-            ha="left",
-            va="center",
-            arrowprops=dict(arrowstyle="->", lw=1),
-            zorder=100
-        )
-
-
-# -------------------
-# BOTTOM MAPS: 
-# -------------------
-
-# Bottom left: baseline + new layer
-all_roads_isthmus_speeds.plot(
-    ax=ax_bl1,
-    color="lightgrey",
-    linewidth=0.3,
-    alpha=1,
-    zorder=1
-)
-
-# NEW LAYER: plot on top of baseline
-import pandas as pd
-import geopandas as gpd
-
-# Column to classify:
-col = "diff_mm_rep_speed_kmh_median_to_c_pct_mapping"
-# Define bins
-bins = [-np.inf, -10, -5, 0, 0.00001, 5.00001, 10, np.inf]
-labels = ["-10 and greater", "-10 to <-5", "-5 to <0", "no change", ">0 to 5", ">5 to 10", ">10 and greater"]
-
-# Assign colors to labels (your palette)
-#colors = ["#8c510a", "#d8b365", "#f6e8c3", "#f5f5f5", "#c7eae5", "#5ab4ac", "#01665e"]
-colors = ["#8c510a", "#d8b365", "#f6e8c3", "red", "#c7eae5", "#5ab4ac", "#01665e"]
-
-# Create a new column for the classification
-all_roads_isthmus_speeds["diff_mm_rep_speed_kmh_median_to_c_pct_mapping_class"] = pd.cut(all_roads_isthmus_speeds[col], bins=bins, labels=labels, include_lowest=True)
-# pd.cut default is right+True --> right edge is included, left egde excldued
-
-#plot new layer
-for label, color in zip(labels, colors):
-    subset = all_roads_isthmus_speeds[all_roads_isthmus_speeds["diff_mm_rep_speed_kmh_median_to_c_pct_mapping_class"] == label]
-    subset.plot(
-        ax=ax_bl1,
-        color=color,
-        linewidth=1.5,
-        alpha=0.8,
-        zorder=2
-    )
-
-ax_bl1.set_axis_off()
-ax_bl1.set_title("After cloaking", fontsize=12)
-
-
-
-
-
-
-# Bottom right: change after filling cloaking gaps
-all_roads_isthmus_speeds.plot(
-    ax=ax_bl2,
-    color="lightgrey",
-    linewidth=0.3,
-    alpha=1
-)
-
-# Column to classify:
-col = "diff_mm_rep_speed_kmh_median_to_f_pct_mapping"
-# same bins and colors as before
-# Create a new column for the classification
-all_roads_isthmus_speeds["diff_mm_rep_speed_kmh_median_to_f_pct_mapping_class"] = pd.cut(all_roads_isthmus_speeds[col], bins=bins, labels=labels, include_lowest=True)
-
-#plot new layer
-for label, color in zip(labels, colors):
-    subset = all_roads_isthmus_speeds[all_roads_isthmus_speeds["diff_mm_rep_speed_kmh_median_to_f_pct_mapping_class"] == label]
-    subset.plot(
-        ax=ax_bl2,
-        color=color,
-        linewidth=1.5,
-        alpha=0.8,
-        zorder=2
-    )
-
-ax_bl2.set_axis_off()
-ax_bl2.set_title("After filling cloaking gaps", fontsize=12)
-
-
-
-
-
-# add legend for change
-patches = [mpatches.Patch(color=c, label=l) for c, l in zip(colors, labels)]
-fig.legend(
-    handles=patches,
-    title="Change (%) in speed compared to map-matched trajectories",
-    loc="lower center",      # bottom center of figure
-    ncol=7,                  # number of columns in the legend (one per color)
-    fontsize=12,             # legend text
-    title_fontsize=14,
-    bbox_to_anchor=(0.5, 0.02),  # adjust vertical position under figure
-    frameon=False             # optional: remove box
-)
-
-#fig.savefig(r"E:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge/MedianSpeed_Changes.png", dpi=300,bbox_inches="tight")
-
-plt.show()
-
-
 
 
 #%% (b) change in 85th percentile speed
@@ -915,9 +687,6 @@ plt.show()
 #diff_mm_rep_speed_kmh_p85_to_c_pct_mapping
 #diff_mm_rep_speed_kmh_p85_to_f_pct_mapping
 
-from Functions_evaluation_maps import plot_speedchange_maps
-#import importlib
-#importlib.reload(plot_speedchange_maps)
 
 plot_speedchange_maps(
     gdf=all_roads_isthmus_speeds,
@@ -929,7 +698,6 @@ plot_speedchange_maps(
     #save_path=r"e:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge\p85thSpeed_Changes.png"
     #no_change_color="red"
 )
-
 
 
 
@@ -948,6 +716,144 @@ plot_speedchange_maps(
     #save_path=r"e:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge\p85thSpeed_Changes.png"
     no_change_color="red"
 )
+
+
+
+#%% change in km/h
+import importlib
+importlib.reload(plot_speedchange_maps)
+
+#%% explore data
+print(all_roads_isthmus_speeds.diff_mm_rep_speed_kmh_median_to_c_kmh.min())
+print(all_roads_isthmus_speeds.diff_mm_rep_speed_kmh_median_to_c_kmh.max())
+
+print(all_roads_isthmus_speeds.diff_mm_rep_speed_kmh_median_to_f_kmh.min())
+print(all_roads_isthmus_speeds.diff_mm_rep_speed_kmh_median_to_f_kmh.max())
+
+# look at nan rows
+all_roads_isthmus_speeds[all_roads_isthmus_speeds["diff_mm_rep_speed_kmh_median_to_c_kmh"].isna()][["mm_rep_speed_kmh_median", "c_rep_speed_kmh_median", "diff_mm_rep_speed_kmh_median_to_c_kmh"]]
+# both mm and cloaked are nan, so difference is nan = no Data
+# mm can have value, but c does not
+#%% what about the filled ones
+all_roads_isthmus_speeds[all_roads_isthmus_speeds["diff_mm_rep_speed_kmh_median_to_f_kmh"].isna()][["mm_rep_speed_kmh_median", "f_rep_speed_kmh_median", "diff_mm_rep_speed_kmh_median_to_f_kmh"]]
+# mm is nan, f can be nan but not always
+# or mm has value but f has not
+
+# decided to drop na changes, shown as no data on map
+
+#%%
+manual_breaks_percentiles = {
+    "bins": [-np.inf, -50, -33, -15, 0, 0.00001, 15, 33, 50, np.inf],
+    "labels": [
+        ">-50", 
+        ">-50 to -33", 
+        ">-33 to -15", 
+        ">-15 to 0", 
+        "no change", 
+        "0 to 15", 
+        ">15 to 33", 
+        ">33 to 50", 
+        ">50 "
+    ],
+    "colors": [
+        "#8c510a",  # <-50
+        "#bf812d",  # -50 to -33
+        "#dfc27d",  # -33 to -15
+        "#f6e8c3",  # -15 to 0
+        "#f5f5f5",  # 0
+        "#c7eae5",  # 0 to 15
+        "#80cdc1",  # 15 to 33
+        "#35978f",  # 33 to 50
+        "#01665e"   # >50
+    ]
+}
+ 
+manual_breaks_breakingimpact = {
+    "bins": [-np.inf, -30, -20, -10, 0, 0.00001, 10, 20, 30, np.inf],
+    "labels": [
+        "<= -30",          # (-inf, -30]
+        "> -30 to -20",    # (-30, -20]
+        "> -20 to -10",    # (-20, -10]
+        "> -10 to 0",      # (-10, 0]
+        "no change",       # (0, 0.00001] (tiny bin for exactly 0)
+        "> 0 to 10",       # (0.00001, 10]
+        "> 10 to 20",      # (10, 20]
+        "> 20 to 30",      # (20, 30]
+        "> 30"             # (30, inf)
+    ],
+    "colors": [
+        "#8c510a",  # <-50
+        "#bf812d",  # -50 to -33
+        "#dfc27d",  # -33 to -15
+        "#f6e8c3",  # -15 to 0
+        "#f5f5f5",  # 0
+        "#c7eae5",  # 0 to 15
+        "#80cdc1",  # 15 to 33
+        "#35978f",  # 33 to 50
+        "#01665e"   # >50
+    ]
+}
+
+
+manual_breaks_std = {
+    "bins": [-np.inf, -99, -66, -33, 0, 0.00001, 33, 66, 99, np.inf],
+    "labels": [
+        "<= -99",         # anything <= -99
+        ">-99 to -66",     # >-99 up to -66
+        ">-66 to -33",     # >-66 up to -33
+        ">-33 to 0",       # >-33 up to 0
+        "0",              # exactly 0 (no change)
+        ">0 to 33",        # >0 up to 33
+        ">33 to 66",       # >33 up to 66
+        ">66 to 99",       # >66 up to 99
+        "> 99"            # anything >99
+    ],
+    "colors": [
+        "#8c510a",
+        "#bf812d",
+        "#dfc27d",
+        "#f6e8c3",
+        "#f5f5f5",
+        "#c7eae5",
+        "#80cdc1",
+        "#35978f",
+        "#01665e"
+    ]
+}
+
+
+
+# median
+#m_rep_speed_kmh_median
+#diff_mm_rep_speed_kmh_median_to_c_kmh
+#diff_mm_rep_speed_kmh_median_to_f_kmh
+
+# 85th percentile
+#mm_rep_speed_kmh_p85
+#diff_mm_rep_speed_kmh_p85_to_c_kmh
+#diff_mm_rep_speed_kmh_p85_to_f_kmh
+# 15th percentile
+
+# manual_breaks_std
+# manual_breaks_breakingimpact
+# manual_breaks_percentiles
+
+plot_speedchangeKmh_maps(
+    gdf=all_roads_isthmus_speeds,
+    top_col="mm_rep_speed_kmh_p85",
+    bl_col="diff_mm_rep_speed_kmh_p85_to_c_kmh",
+    br_col="diff_mm_rep_speed_kmh_p85_to_f_kmh",
+    statspeed = "85th percentile",
+    classification_method="quantiles", # "manual", "quantiles", "naturalbreaks"
+    #bl_manual=manual_breaks_percentiles,
+    #br_manual=manual_breaks_percentiles,
+    bottom_legend_title="Change (km/h) in speed compared to map-matched trajectories",
+    #save_path=r"e:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge\p85thSpeed_Changes.png"
+    #no_change_color="red"
+)
+
+
+
 
 
 #%% then, find road segments within 1km walking distance from schools

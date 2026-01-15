@@ -185,3 +185,159 @@ def plot_speedchange_maps(
 
     plt.show()
 
+
+
+
+#%% function for change in kmh
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import matplotlib as mpl
+import matplotlib.patches as mpatches
+from matplotlib.gridspec import GridSpec
+
+# For natural breaks
+try:
+    import mapclassify
+except ImportError:
+    mapclassify = None
+
+def plot_speedchangeKmh_maps(
+    gdf,
+    top_col,
+    bl_col,
+    br_col,
+    statspeed="median",
+    classification_method="manual",  # manual, quantiles, naturalbreaks
+    bl_manual=None,
+    br_manual=None,
+    bottom_legend_title="Change (%) in speed compared to map-matched trajectories",
+    save_path=None,
+    no_change_color="#f5f5f5"
+):
+    """
+    Plot a top speed map and two bottom change maps with flexible classification.
+    """
+    
+    # -------------------
+    # Top map: median speed
+    # -------------------
+    speed_bins = [0, 5, 20, 30, 50, 70, 80, 110, float("inf")]
+    speed_labels = ["0 to 5", ">5 to 20", ">20 to 30", ">30 to 50",
+                    ">50 to 70", ">70 to 80", ">80 to 110", ">110"]
+    
+    gdf["speed_class"] = pd.cut(gdf[top_col], bins=speed_bins, labels=speed_labels, include_lowest=True)
+    viridis = mpl.cm.get_cmap("viridis", len(speed_labels))
+    speed_colors = {label: viridis(i) for i, label in enumerate(speed_labels)}
+    
+    # -------------------
+    # Figure layout
+    # -------------------
+    fig = plt.figure(figsize=(18, 14))
+    gs = GridSpec(2, 4, height_ratios=[2.2, 1.5], wspace=0.05, hspace=0.15)
+    ax_top = fig.add_subplot(gs[0, :3])
+    ax_bl1 = fig.add_subplot(gs[1, :2])
+    ax_bl2 = fig.add_subplot(gs[1, 2:])
+    
+    # Top map
+    gdf.plot(ax=ax_top, color="lightgrey", linewidth=0.3, alpha=1, zorder=1)
+    for label, color in speed_colors.items():
+        gdf[gdf["speed_class"] == label].plot(ax=ax_top, color=color, linewidth=1.4, zorder=2)
+    
+    base_patch = mpatches.Patch(color="lightgrey", label="no data")
+    speed_patches = [mpatches.Patch(color=speed_colors[label], label=label) for label in speed_labels]
+    ax_top.legend(handles=[base_patch]+speed_patches, title=f"{statspeed} speed (km/h)",
+                  loc="center right", bbox_to_anchor=(1.15,0.5), fontsize=16, title_fontsize=18)
+    ax_top.set_title(f"{statspeed} map-matched speed", fontsize=16)
+    ax_top.set_axis_off()
+    
+    # -------------------
+    # Helper: classify column
+    # -------------------
+    def classify_column(series, method="manual", manual=None, combined_series=None):
+        valid_series = series.dropna()
+        if method=="manual":
+            cls_series = pd.cut(series, bins=manual['bins'], labels=manual['labels'], include_lowest=True)
+            colors = manual['colors']
+            labels = manual['labels']
+        elif method=="quantiles":
+            n_classes = 6
+            if combined_series is not None:
+                combined_series = combined_series.dropna()
+            else:
+                combined_series = valid_series
+            quantiles = np.linspace(0,1,n_classes+1)
+            bins = np.unique(combined_series.quantile(quantiles).values)
+            n_actual = len(bins)-1
+            cls_series = pd.cut(series, bins=bins, labels=[f"{round(bins[i],1)} to {round(bins[i+1],1)}" 
+                                                          for i in range(n_actual)], include_lowest=True)
+            # divergent color ramp (brown->grey->blue/green)
+            cmap = mpl.cm.get_cmap("PiYG", n_actual)
+            colors = [cmap(i/(n_actual-1)) for i in range(n_actual)]
+            labels = [f"{round(bins[i],1)} to {round(bins[i+1],1)}" for i in range(n_actual)]
+        elif method=="naturalbreaks":
+            if mapclassify is None:
+                raise ImportError("mapclassify is required for natural breaks")
+            n_classes = 6
+            if combined_series is not None:
+                combined_series = combined_series.dropna()
+            classifier = mapclassify.NaturalBreaks(combined_series, k=n_classes)
+            bins = np.unique(np.concatenate(([combined_series.min()-1e-6], classifier.bins)))
+            n_actual = len(bins)-1
+            cls_series = pd.cut(series, bins=bins, labels=[f"{round(bins[i],1)} to {round(bins[i+1],1)}"
+                                                          for i in range(n_actual)], include_lowest=True)
+            # divergent color ramp
+            cmap = mpl.cm.get_cmap("PiYG", n_actual)
+            colors = [cmap(i/(n_actual-1)) for i in range(n_actual)]
+            labels = [f"{round(bins[i],1)} to {round(bins[i+1],1)}" for i in range(n_actual)]
+        return cls_series, colors, labels
+
+    # -------------------
+    # Combine bottom columns for quantiles/naturalbreaks
+    # -------------------
+    combined_bottom = None
+    if classification_method in ["quantiles","naturalbreaks"]:
+        combined_bottom = pd.concat([gdf[bl_col], gdf[br_col]]).dropna()
+    
+    bl_series, bl_colors, bl_labels = classify_column(gdf[bl_col], method=classification_method,
+                                                     manual=bl_manual, combined_series=combined_bottom)
+    br_series, br_colors, br_labels = classify_column(gdf[br_col], method=classification_method,
+                                                     manual=br_manual, combined_series=combined_bottom)
+    
+    gdf[f"{bl_col}_class"] = bl_series
+    gdf[f"{br_col}_class"] = br_series
+    
+    # -------------------
+    # Bottom maps plotting
+    # -------------------
+    for ax, col_class, title, colors in zip(
+        [ax_bl1, ax_bl2],
+        [f"{bl_col}_class", f"{br_col}_class"],
+        ["After cloaking", "After filling cloaking gaps"],
+        [bl_colors, br_colors]
+    ):
+        gdf.plot(ax=ax, color="lightgrey", linewidth=0.3, alpha=1, zorder=1)
+        cls_labels = gdf[col_class].cat.categories
+        for i, label in enumerate(cls_labels):
+            subset = gdf[gdf[col_class]==label]
+            subset.plot(ax=ax, color=colors[i], linewidth=1.5, alpha=0.8, zorder=2)
+        ax.set_axis_off()
+        ax.set_title(title, fontsize=12)
+    
+    # Legend for bottom maps
+    patches = [mpatches.Patch(color=c, label=l) for c,l in zip(bl_colors, bl_labels)]
+    fig.legend(handles=patches, title=bottom_legend_title, loc="lower center",
+               ncol=len(patches), fontsize=12, title_fontsize=14, bbox_to_anchor=(0.5,0.02),
+               frameon=False)
+    
+    if save_path:
+        fig.savefig(save_path, dpi=300, bbox_inches="tight")
+    
+    plt.show()
+
+
+
+
+
+
+#%% now map changes in speeding incidents
