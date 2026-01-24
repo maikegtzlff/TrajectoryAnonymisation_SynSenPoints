@@ -1134,7 +1134,7 @@ speeds_sorted = speeds_sorted[::-1]
 colors_sorted = colors_sorted[::-1]
 for i, (color, speed) in enumerate(zip(colors_sorted, speeds_sorted)):
     ax_legend1.hlines(y=i, xmin=0, xmax=1, color=color, lw=6)
-    ax_legend1.text(1.2, i, legend_labels_speed.get(speed,f"{int(speed)} km/h"), va='center', fontsize=20)
+    ax_legend1.text(1.2, i, legend_labels_speed.get(speed,f"{int(speed)} km/h"), va='center', fontsize=24)
 ax_legend1.set_ylim(-0.5, len(speeds_sorted)-0.5)
 
 ax_legend1.set_xlim(0, 1.5)
@@ -1158,7 +1158,7 @@ ax_legend23.text(0, 2, "85th percentile\nspeed", fontsize=24, fontweight='bold',
 
 for i, (color, label) in enumerate([('#2ca25f','below speed limit'),('#de2d26','above speed limit')]):
     ax_legend23.hlines(y=i, xmin=0, xmax=1, color=color, lw=6)
-    ax_legend23.text(1.2, i, label, va='center', fontsize=20)
+    ax_legend23.text(1.2, i, label, va='center', fontsize=24)
 
 ax_legend23.set_ylim(-0.5, 3)  # space for title
 ax_legend23.set_xlim(0, 1.5)
@@ -1237,7 +1237,6 @@ print(round(osm_roads_fbCatchment_speeds.f_rep_speed_kmh_p85.max(),2))
 #   +10
 #   +15
 # max and min
-speeds
 
 #but
 speeds = pd.read_parquet(r"e:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge\FINAL_speed_stats_basedOnTidMedianOnEdge.parquet") # noted in draft on  17th jam 
@@ -1245,6 +1244,246 @@ print(len(speeds))                      # 71,633
 print(speeds.osmid_final.nunique())     # 71,633
 # --> one record per edge
 
-# must find alternaive speed df, more detailed
+#%% must find alternaive speed df, more detailed
 # one speed per trajectory on segment
 # one trajectory = one vehicle 
+
+
+
+
+#%% 
+# find trajectory speed per road segment
+tid_speed = pd.read_parquet(r'E:\paper2\Figures\RoadNetworkCoverage/final/Speed_TrajReleases_MedianSpeedOnEdge.parquet')
+print(len(tid_speed) == tid_speed.osmid_final.nunique()) # want this to be False, should be less nunique() osmid_finals than length of df
+print(len(tid_speed)) # 2,466,223
+print(tid_speed.osmid_final.nunique()) #71,633
+tid_speed.head() # must add speed limit to this df!
+#%% adding spee limits
+# auckland council boundary
+osm_roads_akl = gpd.read_file(r'e:\paper2\Data\Geometries\Geofabrik_roads_AklCouncilBoundary.gpkg')
+# Auckland isthmus
+#osm_roads_akl = gpd.read_file(r'e:\paper2\Figures\RoadNetworkCoverage\Geofabrik_roads_isthmus.gpkg')
+
+print(osm_roads_akl.maxspeed.unique())
+# minimise df
+osm_roads_akl = osm_roads_akl[['osm_id', 'name', 'maxspeed']].copy()
+osm_roads_akl = osm_roads_akl.rename(columns={'osm_id': 'osmid_final'})
+# replace maxpseed=0 with np.nan
+osm_roads_akl['maxspeed'] = osm_roads_akl['maxspeed'].replace(0, np.nan)
+osm_roads_akl['maxspeed'] = osm_roads_akl['maxspeed'].replace(2, np.nan)
+print(osm_roads_akl.maxspeed.unique())
+
+
+#%% prep for merge
+print(len(osm_roads_akl) == osm_roads_akl.osmid_final.nunique()) # no duplicate osmid, good
+tid_speed['osmid_final'] = tid_speed['osmid_final'].astype('int64')
+osm_roads_akl['osmid_final'] = osm_roads_akl['osmid_final'].astype('int64')
+
+print(tid_speed.osmid_final.dtypes)
+print(osm_roads_akl.osmid_final.dtypes)
+
+#%% where is my speed limit data coming from? merge based on osmid_final
+tid_speed_sl = tid_speed.merge(osm_roads_akl, on='osmid_final', how='left')
+tid_speed_sl.head()
+
+#%% run stats for Freemans Bay Catchment
+#%% calculate descriptive statistics on all road segments
+# select roads in FB catchment
+tid_speed_fbCatchment = tid_speed_sl[tid_speed_sl['osmid_final'].isin(unique_osmids_fb)]
+print(len(unique_osmids_fb))        # 2,166
+print(len(tid_speed_fbCatchment))   # 67,286
+tid_speed_fbCatchment.head()
+
+#%%
+# ---------------------------------------------------------------------------
+# bar plot of for map-matched and filled trajectories (Freemans Bay and all schools)
+# ---------------------------------------------------------------------------
+# map-matched speed: 'mm_rep_speed_kmh'
+# filled speed: 'f_rep_speed_kmh'
+# vehicle on road segment: 'tid_subid'
+
+# percentage of vehicles exceeding the legal speed limit by 3km/h in this df
+# percentage of vehicles exceeding the 30km/h safe speed
+
+
+df = tid_speed_fbCatchment.copy()
+speed_col = 'mm_rep_speed_kmh'   
+#speed_col = 'f_rep_speed_kmh'   
+
+# (a) % of vehicles exceeding the speed limit by ≥ 3 km/h at any time
+df['over_limit_3'] = df[speed_col] >= (df['maxspeed'] + 3)
+
+vehicle_over_3 = (
+    df.groupby('tid_subid')['over_limit_3']
+      .any()
+)
+pct_over_3 = vehicle_over_3.mean() * 100
+
+# (b) % of vehicles exceeding 30 km/h absolute speed at any time
+df['over_30_abs'] = df[speed_col] > 30
+vehicle_over_30 = (
+    df.groupby('tid_subid')['over_30_abs']
+      .any()
+)
+
+pct_over_30 = vehicle_over_30.mean() * 100
+
+mm_pct_over_3 = pct_over_3.copy()
+mm_pct_over_30 = pct_over_30.copy()
+
+#f_pct_over_3 = pct_over_3.copy()
+#f_pct_over_30 = pct_over_30.copy()
+
+#%% results
+print(f"mm: vehicles ≥3 km/h over speed limit (any time): {mm_pct_over_3:.1f}%")
+print(f"f: vehicles ≥3 km/h over speed limit (any time): {f_pct_over_3:.1f}%")
+
+print(f"mm: vehicles >30 km/h (any time): {mm_pct_over_30:.1f}%")
+print(f"f: vehicles >30 km/h (any time): {f_pct_over_30:.1f}%")
+
+
+#%% 85th percentile speed
+mm_85thspeed = tid_speed_fbCatchment['mm_rep_speed_kmh'].quantile(0.85)
+f_85thspeed = tid_speed_fbCatchment['f_rep_speed_kmh'].quantile(0.85)
+
+print(f"mm: 85th percentile speed (any time): {mm_85thspeed:.1f}km/h")
+print(f"f: 85th percentile speed {f_85thspeed:.1f}km/h")
+
+
+#%% bar plot of these
+#mm_pct_over_3, f_pct_over_3
+#mm_pct_over_30, f_pct_over_30
+#mm_85thspeed, f_85thspeed
+
+# %%
+import matplotlib.pyplot as plt
+import numpy as np
+
+plt.style.use('ggplot')
+# choose a color scheme 3-class YlGnBu - colorbrewer
+mm_color = '#edf8b1'
+# could use '#7fcdbb' for cloaked
+f_color  = '#2c7fb8'
+
+metrics = [
+    'Vehicles (%)\nexceeding the speed limit\n by at least 3 km/h',
+    'Vehicles (%)\nover the safe speed\n(30 km/h)',
+    '85th\npercentile speed\n(km/h)'
+]
+
+mm_values = [
+    mm_pct_over_3,
+    mm_pct_over_30,
+    mm_85thspeed
+]
+
+f_values = [
+    f_pct_over_3,
+    f_pct_over_30,
+    f_85thspeed
+]
+
+x = np.arange(len(metrics))
+width = 0.35
+
+fig, ax = plt.subplots(figsize=(8, 5))
+
+bars_mm = ax.bar(
+    x - width/2, mm_values, width,
+    label='map-matched trajectories',
+    color=mm_color
+)
+
+bars_f = ax.bar(
+    x + width/2, f_values, width,
+    label='filled trajectories',
+    color=f_color
+)
+
+ax.set_xticks(x)
+ax.set_xticklabels(metrics)
+ax.legend()
+
+ax.set_axisbelow(True)
+ax.grid(True, axis='y')
+ax.grid(False, axis='x')
+
+# -----------------------------
+# Add annotations with % or km/h
+# -----------------------------
+for i, bar in enumerate(bars_mm):
+    height = bar.get_height()
+    unit = '%' if i < 2 else 'km/h'
+    ax.annotate(
+        f'{height:.1f}{unit}',
+        xy=(bar.get_x() + bar.get_width()/2, height),
+        xytext=(0, 3),       # slightly above the bar top
+        textcoords='offset points',
+        ha='center',
+        va='bottom',
+        color='black',
+        fontsize=9
+    )
+
+for i, bar in enumerate(bars_f):
+    height = bar.get_height()
+    unit = '%' if i < 2 else 'km/h'
+    ax.annotate(
+        f'{height:.1f}{unit}',
+        xy=(bar.get_x() + bar.get_width()/2, height),
+        xytext=(0, 3),
+        textcoords='offset points',
+        ha='center',
+        va='bottom',
+        color='black',
+        fontsize=9
+    )
+
+plt.tight_layout()
+plt.show()
+
+
+
+#%%
+# ---------------------------------------------------------------------------
+# a table of map-matched vs filled trajectories for all school catchments
+# ---------------------------------------------------------------------------
+# median speed (xy school catchments overall)
+# 85th percentile speeds
+# standard deviation (and mean speed)
+# maximum median speed out of all catchments
+# minmimum median speed out of all catchments
+# maximum 85th percentile speed out of all catchments
+# minmimum 85th percentile out of all catchments
+# compliance rate to speed limit +0 km/h
+# compliance rate to speed limit +3 km/h
+# compliance rate to speed limit +10 km/h
+# compliance rate to speed limit +15 km/h
+
+
+
+#%% find roads within all catchments
+# ---------------------------------------------------------------------------
+# bar plot of for map-matched and filled trajectories (Freemans Bay and all schools)
+# ---------------------------------------------------------------------------
+# percentage of vehicles exceeding the legal speed limit by 3km/h in this df
+# percentage of vehicles exceeding the 30km/h safe speed
+# 85th percentile speed
+
+
+
+
+# ---------------------------------------------------------------------------
+# a table of map-matched vs filled trajectories for all school catchments
+# ---------------------------------------------------------------------------
+# median speed (xy school catchments overall)
+# 85th percentile speeds
+# standard deviation (and mean speed)
+# maximum median speed out of all catchments
+# minmimum median speed out of all catchments
+# maximum 85th percentile speed out of all catchments
+# minmimum 85th percentile out of all catchments
+# compliance rate to speed limit +0 km/h
+# compliance rate to speed limit +3 km/h
+# compliance rate to speed limit +10 km/h
+# compliance rate to speed limit +15 km/h
