@@ -1722,6 +1722,157 @@ plt.show()
 
 #%% updated legend
 
+import pandas as pd
+import matplotlib.pyplot as plt
+import matplotlib.patheffects as pe
+import mapclassify
+import math
+from mpl_toolkits.axes_grid1.inset_locator import inset_axes
+
+# -------------------------
+# Highlight streets and school
+# -------------------------
+highlight_streets = ['Hobson Street', 'Franklin Road', 'Nelson Street']
+offsets = {
+    'Hobson Street': (0, -25),
+    'Franklin Road': (20, -10),
+    'Nelson Street': (0, 40)
+}
+labels = {
+    'Hobson Street': 'motorway ramp',
+    'Franklin Road': 'safe speed zone',
+    'Nelson Street': 'motorway ramp'
+}
+
+# -------------------------
+# Natural breaks (Jenks) for speeding % (shared bins, 7 classes)
+# -------------------------
+mm_vals = speeding_prop_osm['mm_speeding_pct'].dropna()
+f_vals  = speeding_prop_osm['f_speeding_pct'].dropna()
+all_vals = pd.concat([mm_vals, f_vals])
+
+classifier = mapclassify.NaturalBreaks(all_vals, k=7)
+breaks = classifier.bins
+
+# Bin columns
+speeding_prop_osm['mm_bin'] = pd.cut(speeding_prop_osm['mm_speeding_pct'],
+                                     bins=[-0.01] + list(breaks),
+                                     include_lowest=True)
+speeding_prop_osm['f_bin'] = pd.cut(speeding_prop_osm['f_speeding_pct'],
+                                    bins=[-0.01] + list(breaks),
+                                    include_lowest=True)
+
+# -------------------------
+# Figure setup
+# -------------------------
+fig, axes = plt.subplots(1, 3, figsize=(36, 12))
+plot_titles = [
+    "(A) Speed limits on roads\nwithin 1.3km walking catchment",
+    "(B) Speeding incidents\nbased on map-matched trajectories",
+    "(C) Speeding incidents\nbased on filled trajectories"
+]
+
+for i, ax in enumerate(axes):
+
+    # -------------------------
+    # Map 1: Speed limits
+    # -------------------------
+    if i == 0:
+        roads_plot = speeding_prop_osm[speeding_prop_osm['maxspeed_osm'].notna()]
+        highlight = roads_plot[roads_plot['name'].isin(highlight_streets)]
+        other_roads = roads_plot[~roads_plot['name'].isin(highlight_streets)]
+
+        other_roads.plot(ax=ax, column='maxspeed_osm', categorical=True,
+                         cmap='YlOrRd', linewidth=2, alpha=0.5, legend=False)
+        highlight.plot(ax=ax, column='maxspeed_osm', categorical=True,
+                       cmap='YlOrRd', linewidth=2, alpha=1, legend=False)
+
+    # -------------------------
+    # Maps 2 & 3: % speeding
+    # -------------------------
+    else:
+        col = 'mm_bin' if i == 1 else 'f_bin'
+        roads_plot = speeding_prop_osm[~speeding_prop_osm[col].isna()]
+        highlight = roads_plot[roads_plot['name'].isin(highlight_streets)]
+        other_roads = roads_plot[~roads_plot['name'].isin(highlight_streets)]
+
+        other_roads.plot(ax=ax, column=col, categorical=True,
+                         linewidth=2, alpha=0.9, cmap='viridis_r', legend=False)
+        highlight.plot(ax=ax, column=col, categorical=True,
+                       linewidth=2, alpha=1, cmap='viridis_r', legend=False)
+
+    # -------------------------
+    # Highlight streets labels
+    # -------------------------
+    highlight_roads = roads_plot[roads_plot['name'].isin(highlight_streets)]
+    if not highlight_roads.empty:
+        highlight_merged = highlight_roads.dissolve(by='name')
+        for name, row in highlight_merged.iterrows():
+            geom = row.geometry
+            line = list(geom.geoms)[0] if geom.geom_type == 'MultiLineString' else geom
+            midpoint = line.interpolate(0.5, normalized=True)
+            start, end = line.coords[0], line.coords[-1]
+            angle = math.degrees(math.atan2(end[1]-start[1], end[0]-start[0]))
+            if angle > 90: angle -= 180
+            if angle < -90: angle += 180
+            xytext = offsets.get(name, (0,0))
+            ax.annotate(labels.get(name,name), xy=(midpoint.x, midpoint.y), xytext=xytext,
+                        textcoords='offset points', fontsize=24, rotation=angle,
+                        rotation_mode='anchor', ha='center', va='center',
+                        path_effects=[pe.withStroke(linewidth=2, foreground='white')])
+
+    # -------------------------
+    # Plot school
+    # -------------------------
+    fb_school_poly.plot(ax=ax, color='grey', alpha=0.5, markersize=60)
+    school = fb_school.iloc[0]
+    pt = school.geometry.representative_point()
+    ax.annotate('Primary\nSchool', xy=(pt.x, pt.y),
+                xytext=(-10,-20), textcoords='offset points',
+                fontsize=28, fontweight='bold',
+                path_effects=[pe.withStroke(linewidth=3, foreground='white')],
+                alpha=0.5)
+
+    ax.set_axis_off()
+    ax.set_title(plot_titles[i], fontsize=28, fontweight='bold')
+
+# -------------------------
+# Legend for Map 1 (speed limits) - left
+# -------------------------
+ax_legend1 = inset_axes(
+    axes[0], width="5%", height="50%", loc='center left',
+    bbox_to_anchor=(-0.15, 0, 1, 1), bbox_transform=axes[0].transAxes, borderpad=0
+)
+ax_legend1.axis('off')
+ax_legend1.text(0, len(roads_plot['maxspeed_osm'].unique()), "Speed limit\n(km/h)",
+                fontsize=24, fontweight='bold', va='bottom')
+speed_limits = sorted(roads_plot['maxspeed_osm'].dropna().unique())
+colors_map1 = plt.cm.YlOrRd(np.linspace(0, 1, len(speed_limits)))
+for i, (speed, color) in enumerate(zip(speed_limits, colors_map1)):
+    ax_legend1.hlines(y=i, xmin=0, xmax=1, color=color, lw=6)
+    ax_legend1.text(1.2, i, f"{int(speed)} km/h", va='center', fontsize=20)
+ax_legend1.set_ylim(-0.5, len(speed_limits)-0.5)
+ax_legend1.set_xlim(0, 1.5)
+
+# -------------------------
+# Shared legend for Maps 2 & 3 (% speeding) - right
+# -------------------------
+ax_legend23 = inset_axes(
+    axes[2], width="5%", height="50%", loc='center right',
+    bbox_to_anchor=(0.1, 0, 1, 1), bbox_transform=axes[2].transAxes, borderpad=0
+)
+ax_legend23.axis('off')
+ax_legend23.text(0, len(breaks), "% of vehicles speeding",
+                fontsize=24, fontweight='bold', va='bottom')
+for i in range(len(breaks)-1):
+    color = plt.cm.viridis_r(i / (len(breaks)-2))
+    ax_legend23.hlines(y=i, xmin=0, xmax=1, color=color, lw=6)
+    ax_legend23.text(1.2, i, f"{breaks[i]:.1f} – {breaks[i+1]:.1f}%", va='center', fontsize=20)
+ax_legend23.set_ylim(-0.5, len(breaks)-1.5)
+ax_legend23.set_xlim(0, 1.5)
+
+plt.tight_layout()
+plt.show()
 
 
 
