@@ -937,7 +937,7 @@ plt.show()
 
 
 #%% tryinng out vertical legends
-# %%
+#%%
 import matplotlib.pyplot as plt
 import matplotlib.patheffects as pe
 from matplotlib.lines import Line2D
@@ -1448,6 +1448,12 @@ plt.show()
 # ---------------------------------------------------------------------------
 # a table of map-matched vs filled trajectories for all school catchments
 # ---------------------------------------------------------------------------
+# 'tid_speed_fbCatchment'
+# 'mm_rep_speed_kmh
+# 'f_rep_speed_kmh'
+# 'maxspeed'
+
+
 # median speed (xy school catchments overall)
 # 85th percentile speeds
 # standard deviation (and mean speed)
@@ -1459,6 +1465,270 @@ plt.show()
 # compliance rate to speed limit +3 km/h
 # compliance rate to speed limit +10 km/h
 # compliance rate to speed limit +15 km/h
+
+import pandas as pd
+
+# Copy to avoid modifying original
+df = tid_speed_fbCatchment.copy()
+
+speed_cols = ['mm_rep_speed_kmh', 'f_rep_speed_kmh']
+
+# ------------------------
+# 1️⃣ Descriptive statistics
+# ------------------------
+desc_stats = pd.DataFrame(index=['Median speed','85th percentile speed','Standard deviation','Mean','Maximum','Minimum'])
+
+for col in speed_cols:
+    desc_stats[col] = [
+        f"{df[col].median():.1f} km/h",
+        f"{df[col].quantile(0.85):.1f} km/h",
+        f"{df[col].std():.1f} km/h",
+        f"{df[col].mean():.1f} km/h",
+        f"{df[col].max():.1f} km/h",
+        f"{df[col].min():.1f} km/h"
+    ]
+
+
+# ------------------------
+# 2️⃣ Compliance statistics
+# ------------------------
+compliance_metrics = {
+    'Compliance rate to speed limit ≤ 0km/h': lambda s: (s <= df['maxspeed']).mean() * 100,
+    'Compliance rate to speed limit ≤ +3km/h':    lambda s: (s <= df['maxspeed'] + 3).mean() * 100,
+    'Compliance rate to speed limit ≤ +10km/h':   lambda s: (s <= df['maxspeed'] + 10).mean() * 100,
+    'Compliance rate to speed limit ≤ +15km/h':   lambda s: (s <= df['maxspeed'] + 15).mean() * 100
+}
+
+compliance_stats = pd.DataFrame(index=compliance_metrics.keys())
+
+for col in speed_cols:
+    # format as string with 1 decimal + %
+    compliance_stats[col] = [f"{func(df[col]):.1f}%" for func in compliance_metrics.values()]
+
+# ------------------------
+# 3️⃣ Combine into one table
+# ------------------------
+summary_table = pd.concat([desc_stats, compliance_stats])
+
+# Optional: round values for readability
+summary_table = summary_table.round(2)
+summary_table = summary_table.reset_index()
+summary_table = summary_table.rename(columns={
+    'index': 'Speed metric',  
+    'mm_rep_speed_kmh': 'Map-matched trajectories',
+    'f_rep_speed_kmh': 'Filled Speed (km/h)'
+})
+
+summary_table.to_csv(r'\\tsclient\R\Paper2_LinkingTrajectories\FiguresTables/tid_speed_summary.csv', index=False)
+summary_table
+
+
+
+
+#%% MAP THE PROPORTION OF TRAFFIC THAT IS SPEEDING ON EACH ROAD SEGMENt
+# map (a) speed limits
+# map (b) proportion of map-matched trajectories over speed limit
+# map (c) proportion of filled trajectories over speed limit
+
+tid_speed_fbCatchment.head()
+# must add geometry to these now that I am mapping!
+
+# (0) flag speeding incidents
+print(tid_speed_fbCatchment.maxspeed.unique())
+tid_speed_fbCatchment['mm_speeding'] = tid_speed_fbCatchment['mm_rep_speed_kmh'] >= (tid_speed_fbCatchment['maxspeed'] + 3)
+tid_speed_fbCatchment['f_speeding'] = tid_speed_fbCatchment['f_rep_speed_kmh'] >= (tid_speed_fbCatchment['maxspeed'] + 3)
+
+# (1) get proportion of vehicles speeding per road segment
+speeding_prop = (
+    tid_speed_fbCatchment.groupby('osmid_final')[['mm_speeding', 'f_speeding']]
+      .mean()  # fraction of vehicles speeding - because True is 1 and False is 0
+      .reset_index()
+)
+
+# Convert to percentage
+speeding_prop['mm_speeding_pct'] = speeding_prop['mm_speeding'] * 100
+speeding_prop['f_speeding_pct']  = speeding_prop['f_speeding']  * 100
+# look at % of speeding incidents after filling in cloaked regions
+print((speeding_prop['mm_speeding_pct'] == speeding_prop['f_speeding_pct']).all(), 'expected False')
+
+
+# (2) add back to geom
+speeding_prop_osm = osm_roads_fbCatchment.copy()
+speeding_prop_osm = speeding_prop_osm.rename(columns={'osm_id': 'osmid_final'})
+
+# osm_roads_akl is too generic, not walking catchment only
+# but speeding_prop comes from tid_speed_fbCatchment so should be walking network only
+speeding_prop_osm = speeding_prop_osm.merge(speeding_prop[['osmid_final', 'mm_speeding_pct', 'f_speeding_pct']], on='osmid_final', how='right')
+print(type(type(speeding_prop_osm)))
+print(speeding_prop_osm.crs)
+speeding_prop_osm.head()
+
+#%%
+print(speeding_prop_osm.maxspeed_osm.unique()) # must replace 0 with nan
+speeding_prop_osm[speeding_prop_osm['maxspeed_osm'] == 0]['mm_speeding_pct'].unique() # % are 0
+speeding_prop_osm[speeding_prop_osm['maxspeed_osm'] == 0]['f_speeding_pct'].unique() # % are 0 for maxpseed with nan
+# showing now speeding because we cannot class it as speeding if speed limit is unknown
+
+
+#%% look at the histogram too figure out bins!
+print(speeding_prop_osm.mm_speeding_pct.max()) # 75
+print(speeding_prop_osm.mm_speeding_pct.min()) # 0 
+print(speeding_prop_osm.f_speeding_pct.max()) #75
+print(speeding_prop_osm.f_speeding_pct.min()) #0
+
+
+
+#%% now map
+# %% NATURAL BREAKS
+import pandas as pd
+import matplotlib.pyplot as plt
+import matplotlib.patheffects as pe
+import mapclassify
+import math
+
+# -------------------------
+# Highlight streets and school
+# -------------------------
+highlight_streets = ['Hobson Street', 'Franklin Road', 'Nelson Street']
+offsets = {
+    'Hobson Street': (0, -25),
+    'Franklin Road': (20, -10),
+    'Nelson Street': (0, 40)
+}
+labels = {
+    'Hobson Street': 'motorway ramp',
+    'Franklin Road': 'safe speed zone',
+    'Nelson Street': 'motorway ramp'
+}
+
+# -------------------------
+# Natural breaks (Jenks) for speeding % (shared bins, 7 classes)
+# -------------------------
+mm_vals = speeding_prop_osm['mm_speeding_pct'].dropna()
+f_vals  = speeding_prop_osm['f_speeding_pct'].dropna()
+all_vals = pd.concat([mm_vals, f_vals])
+
+classifier = mapclassify.NaturalBreaks(all_vals, k=7)  # 7 classes
+breaks = classifier.bins
+
+speeding_prop_osm['mm_bin'] = pd.cut(speeding_prop_osm['mm_speeding_pct'],
+                                     bins=[-0.01] + list(breaks),
+                                     include_lowest=True)
+speeding_prop_osm['f_bin'] = pd.cut(speeding_prop_osm['f_speeding_pct'],
+                                    bins=[-0.01] + list(breaks),
+                                    include_lowest=True)
+
+# -------------------------
+# Create figure and axes
+# -------------------------
+fig, axes = plt.subplots(1, 3, figsize=(36, 12))
+plot_titles = [
+    "(A) Speed limits on roads\nwithin 1.3km walking catchment",
+    "(B) Speeding incidents\nbased on map-matched trajectories",
+    "(C) Speeding incidents\nbased on filled trajectories"
+]
+
+# -------------------------
+# Loop over maps
+# -------------------------
+for i, ax in enumerate(axes):
+
+    # -------------------------
+    # Map 1: Speed limits (categorical)
+    # -------------------------
+    if i == 0:
+        roads_plot = speeding_prop_osm[speeding_prop_osm['maxspeed_osm'].notna()]
+        highlight = roads_plot[roads_plot['name'].isin(highlight_streets)]
+        other_roads = roads_plot[~roads_plot['name'].isin(highlight_streets)]
+
+        # Plot maxspeed_osm categorically
+        other_roads.plot(ax=ax, column='maxspeed_osm', categorical=True,
+                         cmap='YlOrRd', linewidth=2, alpha=0.5, legend=True)
+        highlight.plot(ax=ax, column='maxspeed_osm', categorical=True,
+                       cmap='YlOrRd', linewidth=2, alpha=1, legend=False)
+
+        # Customize legend
+        leg = ax.get_legend()
+        if leg:
+            leg.set_title("Speed limit (km/h)")
+            for text in leg.get_texts():
+                text.set_fontsize(20)
+
+ 
+    # -------------------------
+    # Maps 2 & 3: Speeding % with 7 natural breaks, using reversed Viridis
+    # -------------------------
+    else:
+        col = 'mm_bin' if i == 1 else 'f_bin'
+        roads_plot = speeding_prop_osm[~speeding_prop_osm[col].isna()]
+        highlight = roads_plot[roads_plot['name'].isin(highlight_streets)]
+        other_roads = roads_plot[~roads_plot['name'].isin(highlight_streets)]
+
+        # Plot with categorical coloring (7 bins) using reversed viridis
+        other_roads.plot(ax=ax, column=col, categorical=True, linewidth=2,
+                        alpha=0.9, legend=True, cmap='viridis_r')
+        highlight.plot(ax=ax, column=col, categorical=True, linewidth=2,
+                    alpha=1, legend=False, cmap='viridis_r')
+
+        # Customize legend
+        leg = ax.get_legend()
+        if leg:
+            leg.set_title("% of vehicles speeding")
+            for text in leg.get_texts():
+                text.set_fontsize(20)
+
+
+    # -------------------------
+    # Highlight streets with labels
+    # -------------------------
+    highlight_roads = roads_plot[roads_plot['name'].isin(highlight_streets)]
+    if not highlight_roads.empty:
+        highlight_merged = highlight_roads.dissolve(by='name')
+        for name, row in highlight_merged.iterrows():
+            geom = row.geometry
+            line = list(geom.geoms)[0] if geom.geom_type == 'MultiLineString' else geom
+            midpoint = line.interpolate(0.5, normalized=True)
+            start, end = line.coords[0], line.coords[-1]
+            angle = math.degrees(math.atan2(end[1]-start[1], end[0]-start[0]))
+            if angle > 90: angle -= 180
+            if angle < -90: angle += 180
+            xytext = offsets.get(name, (0,0))
+            ax.annotate(labels.get(name,name), xy=(midpoint.x, midpoint.y), xytext=xytext,
+                        textcoords='offset points', fontsize=24, rotation=angle,
+                        rotation_mode='anchor', ha='center', va='center',
+                        path_effects=[pe.withStroke(linewidth=2, foreground='white')])
+
+    # -------------------------
+    # Plot school
+    # -------------------------
+    fb_school_poly.plot(ax=ax, color='grey', alpha=0.5, markersize=60)
+    school = fb_school.iloc[0]
+    pt = school.geometry.representative_point()
+    ax.annotate('Primary\nSchool', xy=(pt.x, pt.y),
+                xytext=(-10,-20), textcoords='offset points',
+                fontsize=28, fontweight='bold',
+                path_effects=[pe.withStroke(linewidth=3, foreground='white')],
+                alpha=0.5)
+
+    ax.set_axis_off()
+    ax.set_title(plot_titles[i], fontsize=28, fontweight='bold')
+
+# -------------------------
+# Final layout
+# -------------------------
+plt.tight_layout()
+plt.show()
+
+
+#%% updated legend
+
+
+
+
+
+
+
+
 
 
 
