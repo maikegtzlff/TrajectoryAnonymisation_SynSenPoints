@@ -1442,3 +1442,67 @@ ax.legend(
 
 plt.tight_layout()
 plt.show()
+
+
+
+
+
+
+#%%
+
+#%%
+################ ROAD NETWORK BASED METRICS ################
+#%% load data
+import geopandas as gpd
+import pandas as pd
+
+mapmatched_traj_speed = gpd.read_parquet(r'e:\paper2\Figures\dfs\mapomatched_traj_speed.parquet')
+cloaked_traj_speed = gpd.read_parquet(r'e:\paper2\Figures\dfs\cloaked_traj_speed.parquet')
+filled_traj_speed = gpd.read_parquet(r'e:\paper2\Figures\dfs\filled_traj_speed.parquet')
+
+filled_traj_speed['speed_kmh'] = filled_traj_speed['speed'] * 3.6
+
+# noise filtering: remove points over 150km/h
+mapmatched_traj_speed = mapmatched_traj_speed[mapmatched_traj_speed['speed_kmh'] <= 150].copy()
+cloaked_traj_speed = cloaked_traj_speed[cloaked_traj_speed['speed_kmh'] <= 150].copy()
+filled_traj_speed = filled_traj_speed[filled_traj_speed['speed_kmh'] <= 150].copy()
+
+# adding speed classifications
+filled_traj_speed['hour'] = pd.to_datetime(
+    filled_traj_speed['unix_timestamp'],
+    unit='s',
+    utc=True
+).dt.tz_convert('Pacific/Auckland').dt.hour
+
+# classify time of day
+def classify_hour(h):
+    if h >= 20 or h <= 6:
+        return 'Nighttime'
+    elif 7 <= h <= 9:
+        return 'Morning Peak'
+    elif 10 <= h <= 16:
+        return 'Flat Peak'
+    elif 17 <= h <= 19:
+        return 'Evening Peak'
+
+mapmatched_traj_speed['time_period'] = mapmatched_traj_speed['hour'].apply(classify_hour)
+cloaked_traj_speed['time_period'] = cloaked_traj_speed['hour'].apply(classify_hour)
+filled_traj_speed['time_period'] = filled_traj_speed['hour'].apply(classify_hour)
+
+
+#%% must align point to road segment - spatial join to edges. 
+
+
+
+
+
+
+#%%(v)    Changes in ROAD NETWORK COVERAGE - by road segment
+print(traj_mapmatched.columns) # has road name but no osm id
+print(traj_cloaked.columns)
+print(traj_filled_release.columns) # no road segment 
+
+#%% (vi) CHANGES IN SPEED ON ROAD NETWORK
+
+
+
