@@ -1,5 +1,4 @@
 
-#%%
 ################ ROAD NETWORK BASED METRICS ################
 #%% load data
 import geopandas as gpd
