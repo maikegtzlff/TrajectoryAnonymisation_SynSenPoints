@@ -14,9 +14,21 @@ cloaked_gdf = cloaked_gdf.to_crs(2193)
 filled_gdf = filled_gdf.to_crs(2193)
 
 #%% run some statistics on overall speed, not by segment
+mapmatched_gdf.head()
+
+# look at distirbution. which tests to apply
 
 
-# look at 15th, 50th and 85th percentile and STD
+
+
+
+
+
+#%% look at 15th, 50th and 85th percentile and STD
+
+
+
+
 
 #%% look at 10mph pace
 import numpy as np
@@ -186,9 +198,12 @@ speed_tid_onEdge.to_parquet(r'E:\paper2\Figures\RoadNetworkCoverage/final/Speed_
 
 
 
+
+
 #%% 
 import pandas as pd
 speed_tid_onEdge = pd.read_parquet(r'E:\paper2\Figures\RoadNetworkCoverage/final/Speed_TrajReleases_MedianSpeedOnEdge.parquet')
+speed_tid_onEdge.head()
 
 #%% make a figure to represent speed averages
 print(round(speed_tid_onEdge.mm_rep_speed_kmh.mean(),2))
@@ -246,9 +261,148 @@ for i, col in enumerate(stats.columns):
         axes[i].text(value - 0.5, j, f"{value:.2f}", va='center', ha='right', color='white', fontsize=16, fontweight='bold')
 
 plt.tight_layout()
-plt.savefig(r"E:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge/Median_tidSpeedOnEdge_stats.png", dpi=300, bbox_inches='tight')
+#plt.savefig(r"E:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge/Median_tidSpeedOnEdge_stats.png", dpi=300, bbox_inches='tight')
 plt.show()
 
+
+#%%
+import matplotlib.pyplot as plt
+from scipy.stats import skew
+
+cols = [
+    "mm_rep_speed_kmh",
+    "c_rep_speed_kmh",
+    "f_rep_speed_kmh",
+]
+
+titles = [
+    "Speed on mapmatched roads",
+    "Speed on cloaked roads",
+    "Speed on filled roads",
+]
+
+fig, axes = plt.subplots(1, 3, figsize=(15, 4), sharey=True)
+
+for ax, col, title in zip(axes, cols, titles):
+    ax.hist(speed_tid_onEdge[col].dropna(), bins=40)
+    # Skewness
+    data = speed_tid_onEdge[col].dropna()
+    s = skew(data, nan_policy="omit")
+
+    # Labels
+    ax.set_title(f"{title}\nSkewness = {s:.2f}")
+    ax.set_xlabel("Speed (km/h)")
+
+axes[0].set_ylabel("Frequency")
+
+plt.tight_layout()
+plt.show()
+
+#%% looking at differneces in speed
+# %%
+from scipy.stats import skew
+
+diff_A = speed_tid_onEdge["c_rep_speed_kmh"] - speed_tid_onEdge["mm_rep_speed_kmh"]
+diff_B = speed_tid_onEdge["f_rep_speed_kmh"] - speed_tid_onEdge["mm_rep_speed_kmh"]
+
+skew(diff_A.dropna()), skew(diff_B.dropna())
+
+# %%
+fig, axes = plt.subplots(1, 2, figsize=(10, 4), sharey=True)
+
+axes[0].hist(diff_A.dropna(), bins=40)
+axes[0].set_title("Manip A − Original\nSkew = −2.72")
+axes[0].set_xlabel("Speed difference (km/h)")
+
+axes[1].hist(diff_B.dropna(), bins=40)
+axes[1].set_title("Manip B − Original\nSkew = −1.00")
+axes[1].set_xlabel("Speed difference (km/h)")
+
+axes[0].set_ylabel("Frequency")
+plt.tight_layout()
+plt.show()
+
+
+#%% boxplots
+import matplotlib.pyplot as plt
+import numpy as np
+
+cols = ["mm_rep_speed_kmh", "c_rep_speed_kmh", "f_rep_speed_kmh"]
+labels = ["map-matched", "cloaked", "filled"]
+
+df_clean = speed_tid_onEdge[cols].dropna()
+
+fig, ax = plt.subplots(figsize=(8, 5))
+
+# Draw boxplot and make median line visible
+bp = ax.boxplot(
+    [df_clean[col] for col in cols],
+    labels=labels,
+    patch_artist=True,
+    medianprops=dict(color='black', linewidth=2),  # <-- median line
+    whiskerprops=dict(color='black', linewidth=1.5),
+    capprops=dict(color='black', linewidth=1.5),
+    boxprops=dict(facecolor='lightgrey', color='black')  # optional fill color
+)
+
+# Annotate Q1, Q2 (median), Q3, whiskers
+for i, col in enumerate(cols, start=1):
+    data = df_clean[col]
+    q1 = np.percentile(data, 25)
+    median = np.median(data)
+    q3 = np.percentile(data, 75)
+    
+    whisker_low = bp['whiskers'][2*(i-1)].get_ydata()[1]
+    whisker_high = bp['whiskers'][2*(i-1)+1].get_ydata()[1]
+    
+    ax.text(i, q1, f"Q1={q1:.1f}", ha='center', va='bottom', fontsize=9, color='black')
+    ax.text(i, median, f"Q2={median:.1f}", ha='center', va='center', fontsize=9, fontweight='bold', color='white')
+    ax.text(i, q3, f"Q3={q3:.1f}", ha='center', va='top', fontsize=9, color='black')
+    
+    ax.text(i, whisker_low, f"min={whisker_low:.1f}", ha='center', va='top', fontsize=8, color='black')
+    ax.text(i, whisker_high, f"max={whisker_high:.1f}", ha='center', va='bottom', fontsize=8, color='black')
+
+ax.set_ylabel("Speed (km/h)")
+ax.grid(axis='y', linestyle='--', alpha=0.5)
+
+plt.tight_layout()
+plt.show()
+
+
+#%% testing for any differences: friedman test
+from scipy.stats import friedmanchisquare
+
+df_clean = speed_tid_onEdge[["mm_rep_speed_kmh", "c_rep_speed_kmh", "f_rep_speed_kmh"]].dropna()
+
+stat, p = friedmanchisquare(
+    df_clean["mm_rep_speed_kmh"],
+    df_clean["c_rep_speed_kmh"],
+    df_clean["f_rep_speed_kmh"]
+)
+
+print(stat)
+print(p)
+
+#%% apirwise comparison: Wilcoxon signed-rank tests
+from scipy.stats import wilcoxon
+from statsmodels.stats.multitest import multipletests
+
+pairs = [
+    ("mm_rep_speed_kmh", "c_rep_speed_kmh"),
+    ("mm_rep_speed_kmh", "f_rep_speed_kmh"),
+    ("c_rep_speed_kmh", "f_rep_speed_kmh")
+]
+
+pvals = []
+
+for a, b in pairs:
+    stat, p = wilcoxon(df_clean[f"{a}"], df_clean[f"{b}"])
+    pvals.append(p)
+
+# Multiple-testing correction
+_, p_adj, _, _ = multipletests(pvals, method="holm")
+
+list(zip(pairs, p_adj))
 
 
 #%% now look at scaterplots: 85th percentile of median tid speed on each edge
@@ -314,6 +468,301 @@ speed_stats.head()
 
 #%%
 speed_stats.columns
+# mm_rep_speed_kmh_median, c_rep_speed_kmh_median, f_rep_speed_kmh_median
+# mm_rep_speed_kmh_p85, c_rep_speed_kmh_p85, f_rep_speed_kmh_p85
+
+#%% look at median for each
+print("median of map-matched median speed map-matched", speed_stats.mm_rep_speed_kmh_median.median())
+print("median of cloaked median speed map-matched", speed_stats.c_rep_speed_kmh_median.median())
+print("median of filled median speed map-matched", speed_stats.f_rep_speed_kmh_median.median())
+
+print("median of map-matched 85th percentile speed map-matched", speed_stats.mm_rep_speed_kmh_p85.median())
+print("median of cloaked 85th percentile speed map-matched", speed_stats.c_rep_speed_kmh_p85.median())
+print("median of filled 85th percentile speed map-matched", speed_stats.f_rep_speed_kmh_p85.median())
+
+#%%
+import pandas as pd
+import matplotlib.pyplot as plt
+import numpy as np
+
+# Calculate statistics
+stats = pd.DataFrame({
+    "Median": [
+        speed_stats["mm_rep_speed_kmh_median"].median(),
+        speed_stats["c_rep_speed_kmh_median"].median(),
+        speed_stats["f_rep_speed_kmh_median"].median()
+    ],
+    "85th Percentile": [
+        np.nanpercentile(speed_stats["mm_rep_speed_kmh_median"], 85),
+        np.nanpercentile(speed_stats["c_rep_speed_kmh_median"], 85),
+        np.nanpercentile(speed_stats["f_rep_speed_kmh_median"], 85)
+    ],
+    "Std Dev": [
+        speed_stats["mm_rep_speed_kmh_median"].std(),
+        speed_stats["c_rep_speed_kmh_median"].std(),
+        speed_stats["f_rep_speed_kmh_median"].std()
+    ]
+}, index=["Map-matched", "Cloaked", "Filled"])
+
+
+# apply ggplot style
+plt.style.use('ggplot')
+
+# order bars
+bar_order = ["Map-matched", "Cloaked", "Filled"]
+colors = ['#6baed6', '#3182bd', '#08519c']
+
+
+fig, axes = plt.subplots(1, 3, figsize=(15, 5), sharey=True)
+
+xlabels = ["Median speed (km/h)", "85th Percentile (km/h)", "Std Dev (km/h)"]
+
+for i, col in enumerate(stats.columns):
+    axes[i].barh(bar_order, stats.loc[bar_order, col], color=colors, edgecolor='black')  # black edges like ggplot
+    #axes[i].set_title(col, fontsize=18, fontweight='bold')
+    axes[i].set_xlabel(xlabels[i], fontsize=16)  
+    axes[i].tick_params(axis='y', labelsize=16)
+    axes[i].tick_params(axis='x', labelsize=12)
+    axes[i].invert_yaxis()  # Map-matched at top
+    
+    # Value labels
+    for j, value in enumerate(stats.loc[bar_order, col]):
+        #axes[i].text(value + 0.1, j, f"{value:.2f}", va='center', fontsize=16)
+        axes[i].text(value - 0.5, j, f"{value:.2f}", va='center', ha='right', color='white', fontsize=16, fontweight='bold')
+
+plt.tight_layout()
+#plt.savefig(r"E:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge/Median_tidSpeedOnEdge_stats.png", dpi=300, bbox_inches='tight')
+plt.show()
+
+
+
+#%%
+# Calculate statistics
+stats = pd.DataFrame({
+    "Median": [
+        speed_stats["mm_rep_speed_kmh_p85"].median(),
+        speed_stats["c_rep_speed_kmh_p85"].median(),
+        speed_stats["f_rep_speed_kmh_p85"].median()
+    ],
+    "85th Percentile": [
+        np.nanpercentile(speed_stats["mm_rep_speed_kmh_p85"], 85),
+        np.nanpercentile(speed_stats["c_rep_speed_kmh_p85"], 85),
+        np.nanpercentile(speed_stats["f_rep_speed_kmh_p85"], 85)
+    ],
+    "Std Dev": [
+        speed_stats["mm_rep_speed_kmh_p85"].std(),
+        speed_stats["c_rep_speed_kmh_p85"].std(),
+        speed_stats["f_rep_speed_kmh_p85"].std()
+    ]
+}, index=["Map-matched", "Cloaked", "Filled"])
+
+
+# apply ggplot style
+plt.style.use('ggplot')
+
+# order bars
+bar_order = ["Map-matched", "Cloaked", "Filled"]
+colors = ['#6baed6', '#3182bd', '#08519c']
+
+
+fig, axes = plt.subplots(1, 3, figsize=(15, 5), sharey=True)
+
+xlabels = ["Median speed (km/h)", "85th Percentile (km/h)", "Std Dev (km/h)"]
+
+for i, col in enumerate(stats.columns):
+    axes[i].barh(bar_order, stats.loc[bar_order, col], color=colors, edgecolor='black')  # black edges like ggplot
+    #axes[i].set_title(col, fontsize=18, fontweight='bold')
+    axes[i].set_xlabel(xlabels[i], fontsize=16)  
+    axes[i].tick_params(axis='y', labelsize=16)
+    axes[i].tick_params(axis='x', labelsize=12)
+    axes[i].invert_yaxis()  # Map-matched at top
+    
+    # Value labels
+    for j, value in enumerate(stats.loc[bar_order, col]):
+        #axes[i].text(value + 0.1, j, f"{value:.2f}", va='center', fontsize=16)
+        axes[i].text(value - 0.5, j, f"{value:.2f}", va='center', ha='right', color='white', fontsize=16, fontweight='bold')
+
+plt.tight_layout()
+#plt.savefig(r"E:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge/Median_tidSpeedOnEdge_stats.png", dpi=300, bbox_inches='tight')
+plt.show()
+
+
+
+
+#%% Friedman/Wilcoxon analysis
+#%% testing for any differences: friedman test
+from scipy.stats import friedmanchisquare
+
+df_clean = speed_stats[["mm_rep_speed_kmh_median", "c_rep_speed_kmh_median", "f_rep_speed_kmh_median"]].dropna()
+
+stat, p = friedmanchisquare(
+    df_clean["mm_rep_speed_kmh_median"],
+    df_clean["c_rep_speed_kmh_median"],
+    df_clean["f_rep_speed_kmh_median"]
+)
+
+print(stat)
+print(p)
+
+#%% and for 85th percentile speed
+df_clean = speed_stats[["mm_rep_speed_kmh_p85", "c_rep_speed_kmh_p85", "f_rep_speed_kmh_p85"]].dropna()
+
+stat, p = friedmanchisquare(
+    df_clean["mm_rep_speed_kmh_p85"],
+    df_clean["c_rep_speed_kmh_p85"],
+    df_clean["f_rep_speed_kmh_p85"]
+)
+
+print(stat)
+print(p)
+
+
+#%% pairwise comparison: Wilcoxon signed-rank tests
+from scipy.stats import wilcoxon
+from statsmodels.stats.multitest import multipletests
+df_clean = speed_stats[["mm_rep_speed_kmh_median", "c_rep_speed_kmh_median", "f_rep_speed_kmh_median"]].dropna()
+
+pairs = [
+    ("mm_rep_speed_kmh_median", "c_rep_speed_kmh_median"),
+    ("mm_rep_speed_kmh_median", "f_rep_speed_kmh_median"),
+    ("c_rep_speed_kmh_median", "f_rep_speed_kmh_median")
+]
+
+pvals = []
+
+for a, b in pairs:
+    stat, p = wilcoxon(df_clean[f"{a}"], df_clean[f"{b}"])
+    pvals.append(p)
+
+# Multiple-testing correction
+_, p_adj, _, _ = multipletests(pvals, method="holm")
+
+list(zip(pairs, p_adj))
+
+#%% and 85th percetile
+df_clean = speed_stats[["mm_rep_speed_kmh_p85", "c_rep_speed_kmh_p85", "f_rep_speed_kmh_p85"]].dropna()
+
+pairs = [
+    ("mm_rep_speed_kmh_p85", "c_rep_speed_kmh_p85"),
+    ("mm_rep_speed_kmh_p85", "f_rep_speed_kmh_p85"),
+    ("c_rep_speed_kmh_p85", "f_rep_speed_kmh_p85")
+]
+
+pvals = []
+
+for a, b in pairs:
+    stat, p = wilcoxon(df_clean[f"{a}"], df_clean[f"{b}"])
+    pvals.append(p)
+
+# Multiple-testing correction
+_, p_adj, _, _ = multipletests(pvals, method="holm")
+
+list(zip(pairs, p_adj))
+
+
+#%% boxplot
+import matplotlib.pyplot as plt
+import numpy as np
+
+# Columns in your dataframe
+cols_median = ["mm_rep_speed_kmh_median", "c_rep_speed_kmh_median", "f_rep_speed_kmh_median"]
+cols_p85 = ["mm_rep_speed_kmh_p85", "c_rep_speed_kmh_p85", "f_rep_speed_kmh_p85"]
+labels = ["Original", "Cloaked", "Filled"]
+
+# Separate clean dataframes
+df_median = speed_stats[cols_median].dropna()
+df_p85 = speed_stats[cols_p85].dropna()
+
+# Wilcoxon pairwise p-values (replace with your actual results)
+p_values_median = {
+    ('Original','Cloaked'): 4.12e-23,
+    ('Original','Filled'): 2.52e-147,
+    ('Cloaked','Filled'): 3.20e-222
+}
+
+p_values_p85 = {
+    ('Original','Cloaked'): 2.32e-15,
+    ('Original','Filled'): 0.0,
+    ('Cloaked','Filled'): 0.0
+}
+
+def p_to_stars(p):
+    if p < 0.001:
+        return '***'
+    elif p < 0.01:
+        return '**'
+    elif p < 0.05:
+        return '*'
+    else:
+        return 'ns'
+
+# --- Create figure ---
+fig, axes = plt.subplots(1, 2, figsize=(14, 6), sharey=True)
+
+for ax, df, cols, title, p_vals in zip(
+    axes,
+    [df_median, df_p85],
+    [cols_median, cols_p85],
+    ["Median Speed per Segment", "85th Percentile Speed per Segment"],
+    [p_values_median, p_values_p85]
+):
+    # Draw boxplot
+    bp = ax.boxplot(
+        [df[col] for col in cols],
+        labels=labels,
+        patch_artist=True,
+        medianprops=dict(color='black', linewidth=2),
+        whiskerprops=dict(color='black', linewidth=1.5),
+        capprops=dict(color='black', linewidth=1.5),
+        boxprops=dict(facecolor='lightgrey', color='black')
+    )
+    
+    # Annotate quartiles, whiskers, and mean
+    for i, col in enumerate(cols, start=1):
+        data = df[col]
+        q1 = np.percentile(data, 25)
+        median = np.median(data)
+        q3 = np.percentile(data, 75)
+
+        whisker_low = bp['whiskers'][2*(i-1)].get_ydata()[1]
+        whisker_high = bp['whiskers'][2*(i-1)+1].get_ydata()[1]
+
+        # Quartiles
+        ax.text(i, q1, f"Q1={q1:.1f}", ha='center', va='bottom', fontsize=9)
+        ax.text(i, median, f"Q2={median:.1f}", ha='center', va='center', fontsize=9, fontweight='bold', color = 'red')
+        ax.text(i, q3, f"Q3={q3:.1f}", ha='center', va='top', fontsize=9)
+        # Whiskers
+        ax.text(i, whisker_low, f"min={whisker_low:.1f}", ha='center', va='top', fontsize=8)
+        ax.text(i, whisker_high, f"max={whisker_high:.1f}", ha='center', va='bottom', fontsize=8)
+ 
+    # Significance stars
+    y_max = df.max().max()
+    h = y_max*0.05
+
+    # Original vs Cloaked
+    ax.plot([1,1,2,2],[y_max+h, y_max+2*h, y_max+2*h, y_max+h], lw=1.5, c='k')
+    ax.text(1.5, y_max+2*h, p_to_stars(p_vals[('Original','Cloaked')]), ha='center', va='bottom')
+
+    # Original vs Filled
+    ax.plot([1,1,3,3],[y_max+3*h, y_max+4*h, y_max+4*h, y_max+3*h], lw=1.5, c='k')
+    ax.text(2, y_max+4*h, p_to_stars(p_vals[('Original','Filled')]), ha='center', va='bottom')
+
+    # Cloaked vs Filled
+    ax.plot([2,2,3,3],[y_max+5*h, y_max+6*h, y_max+6*h, y_max+5*h], lw=1.5, c='k')
+    ax.text(2.5, y_max+6*h, p_to_stars(p_vals[('Cloaked','Filled')]), ha='center', va='bottom')
+
+    ax.set_title(title)
+    ax.set_ylabel("Speed (km/h)")
+    ax.grid(axis='y', linestyle='--', alpha=0.5)
+
+plt.tight_layout()
+plt.show()
+
+
+
+
+
+
 
 #%% make scatterplot
 import matplotlib.pyplot as plt
@@ -403,8 +852,23 @@ plt.savefig(r"E:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge/Median
 plt.show()
 
 
+#%%
+prop_filled_higher = (diff_filled_orig > 0).mean()
+prop_equal = (diff_filled_orig == 0).mean()
+prop_lower = (diff_filled_orig < 0).mean()
 
+print(f"Filled > Original: {prop_filled_higher*100:.1f}%")
+print(f"Filled = Original: {prop_equal*100:.1f}%")
+print(f"Filled < Original: {prop_lower*100:.1f}%")
 
+# Paired differences
+diff_filled_orig = (
+    speed_stats["f_rep_speed_kmh_median"]
+    - speed_stats["mm_rep_speed_kmh_median"]
+)
+
+median_diff = diff_filled_orig.median()
+print("Median of paired differences (Filled - Original):", median_diff)
 
 
 
@@ -417,6 +881,11 @@ nz_roads = nz_roads[["osm_id", "maxspeed"]].copy()
 nz_roads["osmid_final"] = nz_roads.pop("osm_id").astype("int64")
 print(nz_roads.dtypes)
 nz_roads.head()
+
+
+
+
+
 
 #%% add max speed to speed stats
 speed_stats = speed_stats.merge(nz_roads, on="osmid_final", how='left')
@@ -636,8 +1105,67 @@ import geopandas as gpd
 import pandas as pd
 speed_stats = pd.read_parquet(r'E:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge/FINAL_speed_stats_basedOnTidMedianOnEdge.parquet')
 
+#%% changes in speeding incidents
+speed_stats[['mm_median_over_maxspeed', 'c_median_over_maxspeed', 'f_median_over_maxspeed', 
+            'mm_p85_over_maxspeed', 'c_p85_over_maxspeed', 'f_p85_over_maxspeed']].head()
+
+#%%
+from scipy.stats import friedmanchisquare
+
+cols_median = ["mm_median_over_maxspeed", "c_median_over_maxspeed", "f_median_over_maxspeed"]
+
+stat, p = friedmanchisquare(
+    speed_stats[cols_median[0]].astype(int),
+    speed_stats[cols_median[1]].astype(int),
+    speed_stats[cols_median[2]].astype(int)
+)
+
+print("Median over max - Friedman stat:", stat, "p-value:", p)
+
+#%%
+cols_p85 = ["mm_p85_over_maxspeed", "c_p85_over_maxspeed", "f_p85_over_maxspeed"]
+
+stat_p85, p_p85 = friedmanchisquare(
+    speed_stats[cols_p85[0]].astype(int),
+    speed_stats[cols_p85[1]].astype(int),
+    speed_stats[cols_p85[2]].astype(int)
+)
+
+print("85th percentile over max - Friedman stat:", stat_p85, "p-value:", p_p85)
+
+
+#%% 
+from scipy.stats import wilcoxon
+
+# Median over max
+pairs_median = [("Original","Cloaked"), ("Original","Filled"), ("Cloaked","Filled")]
+cols_median_pairs = [("mm_median_over_maxspeed","c_median_over_maxspeed"),
+                     ("mm_median_over_maxspeed","f_median_over_maxspeed"),
+                     ("c_median_over_maxspeed","f_median_over_maxspeed")]
+
+for (a,b), (col1,col2) in zip(pairs_median, cols_median_pairs):
+    stat, p = wilcoxon(speed_stats[col1].astype(int), speed_stats[col2].astype(int))
+    print(f"{a} vs {b} - Wilcoxon stat: {stat}, p-value: {p}")
+
+
+cols_p85_pairs = [("mm_p85_over_maxspeed","c_p85_over_maxspeed"),
+                  ("mm_p85_over_maxspeed","f_p85_over_maxspeed"),
+                  ("c_p85_over_maxspeed","f_p85_over_maxspeed")]
+
+for (a,b), (col1,col2) in zip(pairs_median, cols_p85_pairs):
+    stat, p = wilcoxon(speed_stats[col1].astype(int), speed_stats[col2].astype(int))
+    print(f"{a} vs {b} (p85) - Wilcoxon stat: {stat}, p-value: {p}")
+
+
+
+
+
+
 #%% look at speed data on different map scales:
-# 
+import geopandas as gpd
+import pandas as pd
+speed_stats = pd.read_parquet(r'E:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge/FINAL_speed_stats_basedOnTidMedianOnEdge.parquet')
+
 #%% only look at data within the Auckland isthimus - for maps
 # add counts to road geometry
 # (1)
@@ -771,10 +1299,10 @@ manual_breaks_percentiles = {
 manual_breaks_breakingimpact = {
     "bins": [-np.inf, -30, -20, -10, 0, 0.00001, 10, 20, 30, np.inf],
     "labels": [
-        "<= -30",          # (-inf, -30]
-        "> -30 to -20",    # (-30, -20]
-        "> -20 to -10",    # (-20, -10]
-        "> -10 to 0",      # (-10, 0]
+        "< -30",          # (-inf, -30]
+        "-30 to <-20",    # (-30, -20]
+        "-20 to <-10",    # (-20, -10]
+        "-10 to < 0",      # (-10, 0]
         "no change",       # (0, 0.00001] (tiny bin for exactly 0)
         "> 0 to 10",       # (0.00001, 10]
         "> 10 to 20",      # (10, 20]
@@ -782,15 +1310,15 @@ manual_breaks_breakingimpact = {
         "> 30"             # (30, inf)
     ],
     "colors": [
-        "#8c510a",  # <-50
-        "#bf812d",  # -50 to -33
-        "#dfc27d",  # -33 to -15
-        "#f6e8c3",  # -15 to 0
-        "#f5f5f5",  # 0
-        "#c7eae5",  # 0 to 15
-        "#80cdc1",  # 15 to 33
-        "#35978f",  # 33 to 50
-        "#01665e"   # >50
+        "#8c510a",  
+        "#bf812d",  
+        "#dfc27d",  
+        "#f6e8c3",  
+        "#f5f5f5",  
+        "#c7eae5",  
+        "#80cdc1",  
+        "#35978f",  
+        "#01665e"   
     ]
 }
 
@@ -838,26 +1366,410 @@ manual_breaks_std = {
 # manual_breaks_breakingimpact
 # manual_breaks_percentiles
 
-plot_speedchangeKmh_maps(
+
+#%% original figure design
+import importlib
+import Functions_evaluation_maps as evmaps
+
+importlib.reload(evmaps)
+
+evmaps.plot_speedchangeKmh_maps(
     gdf=all_roads_isthmus_speeds,
     top_col="mm_rep_speed_kmh_p85",
     bl_col="diff_mm_rep_speed_kmh_p85_to_c_kmh",
     br_col="diff_mm_rep_speed_kmh_p85_to_f_kmh",
     statspeed = "85th percentile",
-    classification_method="quantiles", # "manual", "quantiles", "naturalbreaks"
-    #bl_manual=manual_breaks_percentiles,
-    #br_manual=manual_breaks_percentiles,
+    #classification_method="quantiles", # "manual", "quantiles", "naturalbreaks"
+    bl_manual=manual_breaks_breakingimpact,
+    br_manual=manual_breaks_breakingimpact,
     bottom_legend_title="Change (km/h) in speed compared to map-matched trajectories",
-    #save_path=r"e:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge\p85thSpeed_Changes.png"
+    save_path=r"e:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge\p85thSpeed_Changes.png"
+    #no_change_color="red"
+)
+
+#%% for median speed
+evmaps.plot_speedchangeKmh_maps(
+    gdf=all_roads_isthmus_speeds,
+    top_col="mm_rep_speed_kmh_median",
+    bl_col="diff_mm_rep_speed_kmh_median_to_c_kmh",
+    br_col="diff_mm_rep_speed_kmh_median_to_f_kmh",
+    statspeed = "Median",
+    #classification_method="quantiles", # "manual", "quantiles", "naturalbreaks"
+    bl_manual=manual_breaks_breakingimpact,
+    br_manual=manual_breaks_breakingimpact,
+    bottom_legend_title="Change (km/h) in speed compared to map-matched trajectories",
+    save_path=r"e:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge\MedianSpeed_Changes.png"
     #no_change_color="red"
 )
 
 
 
+#%%
+#%%
+import importlib
+import Functions_evaluation_maps as evmaps
+
+importlib.reload(evmaps)
+
+evmaps.plot_speedchangeKmh_3maps_testing(
+    gdf=all_roads_isthmus_speeds,
+    top_col="mm_rep_speed_kmh_p85",
+    bl_col="diff_mm_rep_speed_kmh_p85_to_c_kmh",
+    br_col="diff_mm_rep_speed_kmh_p85_to_f_kmh",
+    statspeed = "85th percentile",
+    #classification_method="quantiles", # "manual", "quantiles", "naturalbreaks"
+    bl_manual=manual_breaks_breakingimpact,
+    br_manual=manual_breaks_breakingimpact,
+    bottom_legend_title="Change (km/h) in speed\ncompared to map-matched\ntrajectories",
+    #save_path=r"e:\paper2\Figures\RoadNetworkCoverage\Median_tidSpeedOnEdge\p85thSpeed_Changes.png"
+    #no_change_color="red"
+)
+
+#%% 
+# diff_mm_rep_speed_kmh_p85_to_c_kmh_class and diff_mm_rep_speed_kmh_p85_to_f_kmh_class were created in the function!
+
+import matplotlib.pyplot as plt
+import matplotlib.gridspec as gridspec
+import matplotlib.patches as mpatches
+
+# -------------------------
+# Figure layout: 1 row, 5 columns
+# -------------------------
+fig = plt.figure(figsize=(20, 6))
+gs = gridspec.GridSpec(1, 5, width_ratios=[0.3, 1, 1, 1, 0.3], wspace=0.05)
+
+# -------------------------
+# Legend 1 (far left)
+# -------------------------
+ax_leg1 = fig.add_subplot(gs[0, 0])
+ax_leg1.axis('off')
+handles1 = [mpatches.Patch(color=speed_colors[label], label=label) for label in speed_labels]
+ax_leg1.legend(
+    handles=handles1,
+    loc='center',
+    ncol=1,
+    title="85th percentile\nspeed (km/h)",
+    frameon=False,
+    fontsize=24
+)
+
+# -------------------------
+# Map 1
+# -------------------------
+ax1 = fig.add_subplot(gs[0, 1])
+ax1.set_title("(A) 85th percentile map-matched speed")
+for label in speed_labels:
+    subset = gdf[gdf["speed_class"] == label]
+    subset.plot(ax=ax1, color=speed_colors[label], linewidth=2)
+ax1.set_axis_off()
+
+# -------------------------
+# Map 2
+# -------------------------
+ax2 = fig.add_subplot(gs[0, 2])
+ax2.set_title("(B) After cloaking")
+for label in manual_breaks_breakingimpact["labels"]:
+    subset = gdf[gdf["diff_mm_rep_speed_kmh_p85_to_c_kmh_class"] == label]
+    subset.plot(ax=ax2, color=impact_colors[label], linewidth=2)
+ax2.set_axis_off()
+
+# -------------------------
+# Map 3
+# -------------------------
+ax3 = fig.add_subplot(gs[0, 3])
+ax3.set_title("(C) After filling cloaking gaps")
+for label in manual_breaks_breakingimpact["labels"]:
+    subset = gdf[gdf["diff_mm_rep_speed_kmh_p85_to_f_kmh_class"] == label]
+    subset.plot(ax=ax3, color=impact_colors[label], linewidth=2)
+ax3.set_axis_off()
+
+# -------------------------
+# Legend 2 (far right)
+# -------------------------
+ax_leg2 = fig.add_subplot(gs[0, 4])
+ax_leg2.axis('off')
+handles2 = [mpatches.Patch(color=impact_colors[label], label=label) for label in manual_breaks_breakingimpact["labels"]]
+ax_leg2.legend(
+    handles=handles2,
+    loc='center',
+    ncol=1,
+    title="Change (km/h) in speed\ncompared to map-matched\ntrajectories",
+    frameon=False,
+    fontsize=24
+)
+
+plt.show()
+
+
+
+# %% FINAL THREE MAPS IN ONE ROW - 85th percentile speed
+import matplotlib.pyplot as plt
+import matplotlib.gridspec as gridspec
+import matplotlib.patches as mpatches
+
+# -------------------------
+# figure layout: 1 row, 5 columns
+# -------------------------
+fig = plt.figure(figsize=(30, 10))  # bigger figure to accommodate large fonts
+gs = gridspec.GridSpec(1, 5, width_ratios=[0.35, 1, 1, 1, 0.35], wspace=0.08)
+
+# -------------------------
+# Legend 1 (far left)
+# -------------------------
+#ax_leg1 = fig.add_subplot(gs[0, 0])
+#ax_leg1.axis('off')
+#handles1 = [mpatches.Patch(color=speed_colors[label], label=label) for label in speed_labels]
+#ax_leg1.legend(
+#    handles=handles1,
+#    loc='center',
+#    ncol=1,
+#    title="85th percentile\nspeed (km/h)",
+#    frameon=False,
+#    fontsize=24,
+#    title_fontsize=24 
+#)
+# Footnotes mapping
+footnotes = {
+    ">20 to 30": "*",  
+    ">30 to 50": "**",  
+    ">50 to 70": "***",  
+    ">110": "****"
+}
+
+# Create legend labels with asterisks
+legend_labels = [f"{label} {footnotes[label]}" if label in footnotes else label for label in speed_labels]
+
+# Create handles
+handles1 = [mpatches.Patch(color=speed_colors[label], label=l) for label, l in zip(speed_labels, legend_labels)]
+
+# Plot legend
+ax_leg1 = fig.add_subplot(gs[0, 0])
+ax_leg1.axis('off')
+leg1 = ax_leg1.legend(
+    handles=handles1,
+    loc='center',
+    ncol=1,
+    title="85th percentile\nspeed (km/h)",
+    frameon=False,
+    fontsize=28,
+    title_fontsize=24
+)
+leg1.get_title().set_ha('left')  # left-align title
+
+# Footnote text
+footnote_text = (
+    "* 90% survival chance at 30 km/h; "
+    "** 20% survival chance at 50 km/h; "
+    "*** 0% survival chance at 60 km/h; "
+    "**** over the legal speed limit"
+)
+
+# Place footnote just below legend
+ax_leg1.text(
+    -0.5,        # x = left edge
+    0.1,          # y = slightly above bottom of axes (closer to legend)
+    footnote_text,
+    fontsize=22,
+    va='top',      # top of text aligns with y
+    ha='left',
+    wrap=True,
+    transform=ax_leg1.transAxes
+)
+
+# -------------------------
+# Map 1
+# -------------------------
+ax1 = fig.add_subplot(gs[0, 1])
+ax1.set_title("(A) 85th percentile\nmap-matched speed", fontsize=28)
+for label in speed_labels:
+    subset = gdf[gdf["speed_class"] == label]
+    subset.plot(ax=ax1, color=speed_colors[label], linewidth=2)
+ax1.set_axis_off()
+
+# -------------------------
+# Map 2
+# -------------------------
+ax2 = fig.add_subplot(gs[0, 2])
+ax2.set_title("(B) After cloaking\n", fontsize=28)
+for label in manual_breaks_breakingimpact["labels"]:
+    subset = gdf[gdf["diff_mm_rep_speed_kmh_p85_to_c_kmh_class"] == label]
+    subset.plot(ax=ax2, color=impact_colors[label], linewidth=2)
+ax2.set_axis_off()
+
+# -------------------------
+# Map 3
+# -------------------------
+ax3 = fig.add_subplot(gs[0, 3])
+ax3.set_title("(C) After filling\ncloaking gaps", fontsize=28)
+for label in manual_breaks_breakingimpact["labels"]:
+    subset = gdf[gdf["diff_mm_rep_speed_kmh_p85_to_f_kmh_class"] == label]
+    subset.plot(ax=ax3, color=impact_colors[label], linewidth=2)
+ax3.set_axis_off()
+
+# -------------------------
+# Legend 2 (far right)
+# -------------------------
+ax_leg2 = fig.add_subplot(gs[0, 4])
+ax_leg2.axis('off')
+handles2 = [mpatches.Patch(color=impact_colors[label], label=label) for label in manual_breaks_breakingimpact["labels"]]
+ax_leg2.legend(
+    handles=handles2,
+    loc='center',
+    ncol=1,
+    title="Change (km/h) in speed\ncompared to map-matched\ntrajectories",
+    frameon=False,
+    fontsize=24,
+    title_fontsize=24 
+)
+
+fig.savefig(r"E:\paper2\Figures\RoadNetworkCoverage\final/Changein85thpercentileSpeed.png", dpi=300, bbox_inches='tight') 
+
+plt.show()
+
+
+
+
+
+#%% do the same for median speeds
+# Create classes from numeric differences
+gdf["diff_mm_rep_speed_kmh_median_to_c_kmh_class"] = pd.cut(
+    gdf["diff_mm_rep_speed_kmh_median_to_c_kmh"],   # numeric column of differences
+    bins=manual_breaks_breakingimpact["bins"],   # numeric bin edges
+    labels=manual_breaks_breakingimpact["labels"]  # categorical labels
+)
+
+gdf["diff_mm_rep_speed_kmh_median_to_f_kmh_class"] = pd.cut(
+    gdf["diff_mm_rep_speed_kmh_median_to_f_kmh"],   # numeric column of differences
+    bins=manual_breaks_breakingimpact["bins"],   # numeric bin edges
+    labels=manual_breaks_breakingimpact["labels"]  # categorical labels
+)
+
+
+
+# -------------------------
+# figure layout: 1 row, 5 columns
+# -------------------------
+fig = plt.figure(figsize=(30, 10))  # bigger figure to accommodate large fonts
+gs = gridspec.GridSpec(1, 5, width_ratios=[0.35, 1, 1, 1, 0.35], wspace=0.08)
+
+# -------------------------
+# Legend 1 (far left)
+# -------------------------
+#ax_leg1 = fig.add_subplot(gs[0, 0])
+#ax_leg1.axis('off')
+#handles1 = [mpatches.Patch(color=speed_colors[label], label=label) for label in speed_labels]
+#ax_leg1.legend(
+#    handles=handles1,
+#    loc='center',
+#    ncol=1,
+#    title="85th percentile\nspeed (km/h)",
+#    frameon=False,
+#    fontsize=24,
+#    title_fontsize=24 
+#)
+# Footnotes mapping
+footnotes = {
+    ">20 to 30": "*",  
+    ">30 to 50": "**",  
+    ">50 to 70": "***",  
+    ">110": "****"
+}
+
+# Create legend labels with asterisks
+legend_labels = [f"{label} {footnotes[label]}" if label in footnotes else label for label in speed_labels]
+
+# Create handles
+handles1 = [mpatches.Patch(color=speed_colors[label], label=l) for label, l in zip(speed_labels, legend_labels)]
+
+# Plot legend
+ax_leg1 = fig.add_subplot(gs[0, 0])
+ax_leg1.axis('off')
+leg1 = ax_leg1.legend(
+    handles=handles1,
+    loc='center',
+    ncol=1,
+    title="Median speed\n(km/h)",
+    frameon=False,
+    fontsize=28,
+    title_fontsize=24
+)
+leg1.get_title().set_ha('left')  # left-align title
+
+# Footnote text
+footnote_text = (
+    "* 90% survival chance at 30 km/h; "
+    "** 20% survival chance at 50 km/h; "
+    "*** 0% survival chance at 60 km/h; "
+    "**** over the legal speed limit"
+)
+
+# Place footnote just below legend
+ax_leg1.text(
+    -0.5,        # x = left edge
+    0.1,          # y = slightly above bottom of axes (closer to legend)
+    footnote_text,
+    fontsize=22,
+    va='top',      # top of text aligns with y
+    ha='left',
+    wrap=True,
+    transform=ax_leg1.transAxes
+)
+
+# -------------------------
+# Map 1
+# -------------------------
+ax1 = fig.add_subplot(gs[0, 1])
+ax1.set_title("(A) Median\nmap-matched speed", fontsize=28)
+for label in speed_labels:
+    subset = gdf[gdf["speed_class"] == label]
+    subset.plot(ax=ax1, color=speed_colors[label], linewidth=2)
+ax1.set_axis_off()
+
+# -------------------------
+# Map 2
+# -------------------------
+ax2 = fig.add_subplot(gs[0, 2])
+ax2.set_title("(B) After cloaking\n", fontsize=28)
+for label in manual_breaks_breakingimpact["labels"]:
+    subset = gdf[gdf["diff_mm_rep_speed_kmh_median_to_c_kmh_class"] == label]
+    subset.plot(ax=ax2, color=impact_colors[label], linewidth=2)
+ax2.set_axis_off()
+
+# -------------------------
+# Map 3
+# -------------------------
+ax3 = fig.add_subplot(gs[0, 3])
+ax3.set_title("(C) After filling\ncloaking gaps", fontsize=28)
+for label in manual_breaks_breakingimpact["labels"]:
+    subset = gdf[gdf["diff_mm_rep_speed_kmh_median_to_f_kmh_class"] == label]
+    subset.plot(ax=ax3, color=impact_colors[label], linewidth=2)
+ax3.set_axis_off()
+
+# -------------------------
+# Legend 2 (far right)
+# -------------------------
+ax_leg2 = fig.add_subplot(gs[0, 4])
+ax_leg2.axis('off')
+handles2 = [mpatches.Patch(color=impact_colors[label], label=label) for label in manual_breaks_breakingimpact["labels"]]
+ax_leg2.legend(
+    handles=handles2,
+    loc='center',
+    ncol=1,
+    title="Change (km/h) in speed\ncompared to map-matched\ntrajectories",
+    frameon=False,
+    fontsize=24,
+    title_fontsize=24 
+)
+
+fig.savefig(r"E:\paper2\Figures\RoadNetworkCoverage\final/ChangeinMedianSpeed.png", dpi=300, bbox_inches='tight') 
+
+plt.show()
 
 
 #%% then, find road segments within 1km walking distance from schools
-
+# new python files
+# SchoolsWalkingCatchment.py
+# and SpeedingIncidents_SchoolsWalkingCatchment.py
 
 
 
