@@ -1113,6 +1113,7 @@ plt.show()
 ##################### 4.4.3 Road segments with aggregate speeds classed as speeding incident  ####################
 ######################################################################################
 #%%
+import pandas as pd
 speed_stats2 = pd.read_parquet(r'E:\paper2\Figures\RoadNetworkCoverage/final/Speed_TrajReleases_MedianSpeedOnEdge_AggregatedToEdge.parquet')
 # this is for all of Auckland
 
@@ -1162,7 +1163,10 @@ method_map = {
 
 df["method"] = df["method"].map(method_map)
 
-# Plot parameters
+
+
+#%%
+#%% Plot parameters
 bar_order = ["t$_{m}$", "t$_{c}$", "t$_{f}$"]
 colors = {
     "t$_{m}$": "#e03a3c",   # Map-matched
@@ -1174,8 +1178,6 @@ stats = ["median", "p85"]
 x = np.arange(len(stats))
 width = 0.25
 
-#%%
-# %%
 plt.figure(figsize=(10, 5))
 ax = plt.gca()  # get current axes
 
@@ -1207,6 +1209,7 @@ for i, method in enumerate(bar_order):
 
     # Add max value inside each bar
     for bar, val in zip(bars, vals):
+        #print(vals)
         ax.text(
             bar.get_x() + bar.get_width() / 2,
             val - 2,  # inside the bar
@@ -1258,3 +1261,270 @@ plt.show()
 
 
 
+#%% rerun the statistcal tests on updated speed classification
+from scipy.stats import friedmanchisquare
+
+# --- MEDIAN over max ---
+cols_median = [
+    "mm_median_over_maxspeed",
+    "c_median_over_maxspeed",
+    "f_median_over_maxspeed"
+]
+
+stat_med, p_med = friedmanchisquare(
+    speed_stats2[cols_median[0]].astype(int),
+    speed_stats2[cols_median[1]].astype(int),
+    speed_stats2[cols_median[2]].astype(int)
+)
+
+print(f"Friedman test (Median over max): stat={stat_med:.4f}, p={p_med:.6f}")
+
+
+# --- 85th percentile over max ---
+cols_p85 = [
+    "mm_p85_over_maxspeed",
+    "c_p85_over_maxspeed",
+    "f_p85_over_maxspeed"
+]
+
+stat_p85, p_p85 = friedmanchisquare(
+    speed_stats2[cols_p85[0]].astype(int),
+    speed_stats2[cols_p85[1]].astype(int),
+    speed_stats2[cols_p85[2]].astype(int)
+)
+
+print(f"Friedman test (P85 over max): stat={stat_p85:.4f}, p={p_p85:.6f}")
+
+#%%from scipy.stats import wilcoxon
+from scipy.stats import wilcoxon
+import itertools
+
+pairs = [
+    ("Original", "Cloaked"),
+    ("Original", "Filled"),
+    ("Cloaked", "Filled")
+]
+
+cols_median_pairs = [
+    ("mm_median_over_maxspeed","c_median_over_maxspeed"),
+    ("mm_median_over_maxspeed","f_median_over_maxspeed"),
+    ("c_median_over_maxspeed","f_median_over_maxspeed")
+]
+
+print("\nPairwise Wilcoxon tests (Median over max):")
+
+p_values = []
+
+for (label_a, label_b), (col1, col2) in zip(pairs, cols_median_pairs):
+    stat, p = wilcoxon(
+        speed_stats2[col1].astype(int),
+        speed_stats2[col2].astype(int)
+    )
+    p_values.append(p)
+    print(f"{label_a} vs {label_b}: stat={stat:.4f}, p={p:.6f}")
+
+# Bonferroni correction
+print("\nBonferroni corrected p-values:")
+for pair, p in zip(pairs, p_values):
+    print(f"{pair}: corrected p = {min(p * 3, 1):.6f}")
+
+#%%
+from scipy.stats import wilcoxon
+import itertools
+
+pairs = [
+    ("Original", "Cloaked"),
+    ("Original", "Filled"),
+    ("Cloaked", "Filled")
+]
+
+cols_median_pairs = [
+    ("mm_p85_over_maxspeed","c_p85_over_maxspeed"),
+    ("mm_p85_over_maxspeed","f_p85_over_maxspeed"),
+    ("c_p85_over_maxspeed","f_p85_over_maxspeed")
+]
+
+print("\nPairwise Wilcoxon tests (p85 over max):")
+
+p_values = []
+
+for (label_a, label_b), (col1, col2) in zip(pairs, cols_median_pairs):
+    stat, p = wilcoxon(
+        speed_stats2[col1].astype(int),
+        speed_stats2[col2].astype(int)
+    )
+    p_values.append(p)
+    print(f"{label_a} vs {label_b}: stat={stat:.4f}, p={p:.6f}")
+
+# Bonferroni correction
+print("\nBonferroni corrected p-values for p85:")
+for pair, p in zip(pairs, p_values):
+    print(f"{pair}: corrected p = {min(p * 3, 1):.6f}")
+
+
+
+
+#%% propotion of segments classified as speedining in each dataset
+for col in cols_median:
+    print(col, speed_stats2[col].mean())
+
+
+#%% efect size ofr fredman
+n = len(speed_stats2)
+k = 3  # number of conditions
+W = stat_med / (n * (k - 1))
+print("Kendall's W (median):", W)
+# Kendall's W (median): 0.036254629856179735 = small
+
+#%% McNemar-Style Change Counts (Direction of Change)
+import pandas as pd
+
+def mcnemar_counts(df, col_a, col_b):
+    table = pd.crosstab(df[col_a], df[col_b])
+    print(f"\nTransition table: {col_a} → {col_b}")
+    print(table)
+
+    # Extract directional changes
+    a_to_b = table.loc[1,0] if (1 in table.index and 0 in table.columns) else 0
+    b_to_a = table.loc[0,1] if (0 in table.index and 1 in table.columns) else 0
+
+    print(f"\nSpeeding → Not speeding: {a_to_b}")
+    print(f"Not speeding → Speeding: {b_to_a}")
+    print(f"Net change (B - A): {b_to_a - a_to_b}")
+
+mcnemar_counts(speed_stats2, 
+               "mm_median_over_maxspeed", 
+               "c_median_over_maxspeed")
+
+mcnemar_counts(speed_stats2, 
+               "mm_median_over_maxspeed", 
+               "f_median_over_maxspeed")
+
+# how many segments switched?
+# in which direaction
+# is change symmetric
+
+#Transition table: mm_median_over_maxspeed → c_median_over_maxspeed
+#c_median_over_maxspeed   False  True 
+#mm_median_over_maxspeed              
+#False                    42274    284
+#True                       437  28638
+
+#Speeding → Not speeding: 437
+#Not speeding → Speeding: 284
+#Net change (B - A): -53
+# --> cloaking slightly reduces speeding classification (net 153 segments).
+
+#Transition table: mm_median_over_maxspeed → f_median_over_maxspeed
+#f_median_over_maxspeed   False  True 
+#mm_median_over_maxspeed              
+#False                    38867   3691
+#True                       428  28647
+
+#Speeding → Not speeding: 428
+#Not speeding → Speeding: 3691
+#Net change (B - A): +3263
+
+#%% Cochran's Q (for repeated biary testing) - global est
+from statsmodels.stats.contingency_tables import cochrans_q
+
+binary_data = speed_stats2[
+    ["mm_median_over_maxspeed",
+     "c_median_over_maxspeed",
+     "f_median_over_maxspeed"]
+].astype(int)
+
+q_stat = cochrans_q(binary_data)
+
+print("Cochran's Q statistic:", q_stat.statistic)
+print("p-value:", q_stat.pvalue)
+
+# tests whether the probability of speeding differs across the three datasets
+
+#%% test speed maginutde differences (actual km/h)
+from scipy.stats import wilcoxon
+import numpy as np
+
+def wilcoxon_clean(col1, col2):
+    df = speed_stats2[[col1, col2]].dropna()
+    stat, p = wilcoxon(df[col1], df[col2])
+    diff = df[col2] - df[col1]
+    
+    print(f"\n{col1} vs {col2}")
+    print(f"n used: {len(df)}")
+    print(f"Wilcoxon stat: {stat:.4f}, p={p:.6e}")
+    print("Median change (km/h):", np.median(diff))
+    print("Mean change (km/h):", np.mean(diff))
+
+wilcoxon_clean("mm_rep_speed_kmh_median",
+               "c_rep_speed_kmh_median")
+
+wilcoxon_clean("mm_rep_speed_kmh_median",
+               "f_rep_speed_kmh_median")
+
+wilcoxon_clean("c_rep_speed_kmh_median",
+               "f_rep_speed_kmh_median")
+
+#mm_rep_speed_kmh_median vs c_rep_speed_kmh_median
+#n used: 68130
+#Wilcoxon stat: 7597559.0000, p=2.584938e-23
+#Median change (km/h): 0.0
+#Mean change (km/h): 0.016770799790411257
+
+#mm_rep_speed_kmh_median vs f_rep_speed_kmh_median
+#n used: 68166
+#Wilcoxon stat: 494302311.5000, p=3.193383e-151
+#Median change (km/h): 0.0
+#Mean change (km/h): 0.22481033721510377
+
+#c_rep_speed_kmh_median vs f_rep_speed_kmh_median
+#n used: 68081
+#Wilcoxon stat: 465784683.5000, p=1.068028e-222
+#Median change (km/h): 0.0
+#Mean change (km/h): 0.1975476349855085
+
+#%% median speed change (effect size in km/h)
+for col1, col2 in pairs_speed:
+    diff = speed_stats2[col2] - speed_stats2[col1]
+    print(f"\n{col1} → {col2}")
+    print("Median change (km/h):", np.median(diff))
+    print("Mean change (km/h):", np.mean(diff))
+
+#%% effect size for wilcoxon
+from scipy.stats import norm
+
+def wilcoxon_effect_size(stat, n):
+    z = (stat - (n*(n+1)/4)) / np.sqrt(n*(n+1)*(2*n+1)/24)
+    r = z / np.sqrt(n)
+    return r
+
+n = len(speed_stats2)
+
+# Example for mm vs c
+stat, _ = wilcoxon(speed_stats2["mm_rep_speed_kmh_median"],
+                   speed_stats2["c_rep_speed_kmh_median"])
+
+r = wilcoxon_effect_size(stat, n)
+print("Effect size r:", r)
+
+#%%
+near_threshold = np.abs(
+    speed_stats2["mm_rep_speed_kmh_median"] - (speed_stats2["maxspeed"]+4)
+) <= 0.5
+
+print("Segments within ±0.5 km/h of limit:",
+      near_threshold.mean())
+
+#%%
+new_speeders = (
+    (speed_stats2["mm_median_over_maxspeed"] == False) &
+    (speed_stats2["f_median_over_maxspeed"] == True)
+)
+
+near_before = np.abs(
+    speed_stats2.loc[new_speeders, "mm_rep_speed_kmh_median"] -
+    (speed_stats2.loc[new_speeders, "maxspeed"] +4)
+) <= 0.5
+
+print("Share of newly-speeding segments within ±0.5 km/h originally:",
+      near_before.mean())
