@@ -1110,7 +1110,7 @@ plt.show()
 #%%
 ######################################################################################
 ######################################################################################
-##################### 4.4.3 Road segments with aggregate speeds classed as speeding incident  ####################
+####### 4.4.3 Road segments with aggregate speeds classed as speeding incident  ######
 ######################################################################################
 #%%
 import pandas as pd
@@ -1528,3 +1528,221 @@ near_before = np.abs(
 
 print("Share of newly-speeding segments within ±0.5 km/h originally:",
       near_before.mean())
+
+
+
+
+
+
+#maps
+######################################################################################
+######################################################################################
+################### 4.41 (metric 5) points on road: network coverage map  ############
+######################################################################################
+#%% map 1: counts per road segment for each trajectory release version
+import pandas as pd
+import geopandas as gpd
+
+n_trajPts_edge = pd.read_parquet(r'E:\paper2\Figures\RoadNetworkCoverage/countsOnEdges.parquet')
+osm_roads_akl = gpd.read_file(r'e:\paper2\Figures\RoadNetworkCoverage\Geofabrik_roads_isthmus.gpkg')
+osm_roads_akl["osm_id"] = osm_roads_akl["osm_id"].astype("int64")
+osm_roads_akl.to_crs(2193, inplace=True) 
+
+gdf = osm_roads_akl.merge(n_trajPts_edge, on='osm_id', how="left")
+
+
+
+
+#%% jenks
+# %%
+import geopandas as gpd
+import matplotlib.pyplot as plt
+import matplotlib as mpl
+import numpy as np
+import pandas as pd
+import mapclassify
+from matplotlib.patches import Patch
+
+# Columns and titles
+cols = ["n_mapmatched", "n_cloaked", "n_filled"]
+titles = ["Map-matched", "Cloaked", "Filled"]
+
+n_bins = 5
+cmap = plt.get_cmap("Reds")
+nan_color = "#eeeeee"   # light grey for NaN
+zero_color = "#999999"  # darker grey for zero
+
+# ------------------------------------------------------------------
+# JENKS BREAKS (shared across all maps, excluding 0 and NaN)
+# ------------------------------------------------------------------
+all_values = pd.concat([gdf[col].astype(float) for col in cols])
+valid = all_values[(all_values > 0) & all_values.notna()]
+
+jenks = mapclassify.NaturalBreaks(valid, k=n_bins)
+bins = np.concatenate(([valid.min()], jenks.bins))
+
+# Colors for bins
+colors_list = [cmap(j / n_bins) for j in range(n_bins)]
+
+# ------------------------------------------------------------------
+# FIGURE
+# ------------------------------------------------------------------
+fig = plt.figure(figsize=(18, 6))
+gs = fig.add_gridspec(1, 4, width_ratios=[1, 1, 1, 0.05], wspace=0.05)
+
+for i, (col, title) in enumerate(zip(cols, titles)):
+    ax = fig.add_subplot(gs[0, i])
+    values = gdf[col].astype(float)
+
+    # Default all NaN
+    color_series = pd.Series(nan_color, index=gdf.index)
+
+    # Zeros
+    mask_zero = values == 0
+    color_series.loc[mask_zero] = zero_color
+
+    # Positive values → Jenks bins
+    mask_valid = values > 0
+    bin_ids = np.digitize(values[mask_valid], bins, right=True) - 1
+    bin_ids = np.clip(bin_ids, 0, n_bins - 1)
+
+    color_series.loc[mask_valid] = [colors_list[i] for i in bin_ids]
+
+    # Plot
+    gdf.plot(
+        color=color_series,
+        edgecolor='black',
+        linewidth=0.3,
+        ax=ax
+    )
+    ax.set_title(title)
+    ax.set_axis_off()
+
+# ------------------------------------------------------------------
+# LEGEND (zeros, NaNs, Jenks classes)
+# ------------------------------------------------------------------
+handles = [
+    Patch(facecolor=nan_color, edgecolor='black', label='No data'),
+    Patch(facecolor=zero_color, edgecolor='black', label='Zero')
+]
+
+for i in range(n_bins):
+    label = f"{int(bins[i])} – {int(bins[i+1])}"
+    handles.append(Patch(facecolor=colors_list[i], edgecolor='black', label=label))
+
+ax_legend = fig.add_subplot(gs[0, 3])
+ax_legend.axis('off')
+ax_legend.legend(
+    handles=handles,
+    loc='center',
+    title="Points on road",
+    frameon=False
+)
+
+plt.show()
+
+#%% maps on top of each other
+# %%
+import geopandas as gpd
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import mapclassify
+from matplotlib.patches import Patch
+
+# ----------------------------
+# Columns and titles
+# ----------------------------
+cols = ["n_mapmatched", "n_cloaked", "n_filled"]
+titles = ["(A) t$_{m}$", "(B) t$_{c}$", "(C) t$_{f}$"]
+
+n_bins = 5
+cmap = plt.get_cmap("YlOrRd")  # yellow → orange → red
+nan_color = "#eeeeee"   # light grey for NaN
+zero_color = "#999999"  # darker grey for zero
+
+# ----------------------------
+# JENKS BREAKS (shared across all maps, excluding 0 and NaN)
+# ----------------------------
+all_values = pd.concat([gdf[col].astype(float) for col in cols])
+valid = all_values[(all_values > 0) & all_values.notna()]
+
+jenks = mapclassify.NaturalBreaks(valid, k=n_bins)
+bins = np.concatenate(([valid.min()], jenks.bins))
+
+# Colors for bins (skip very light yellow)
+colors_list = [cmap(0.2 + 0.8 * j / n_bins) for j in range(n_bins)]
+
+# ----------------------------
+# FIGURE (vertical maps, side legend)
+# ----------------------------
+fig = plt.figure(figsize=(10, 12))  # taller and wider to fit legend
+gs = fig.add_gridspec(3, 2, width_ratios=[1, 0.2], hspace=0.1, wspace=0.05)
+
+for i, (col, title) in enumerate(zip(cols, titles)):
+    ax = fig.add_subplot(gs[i, 0])  # left column
+    values = gdf[col].astype(float)
+
+    # Default all NaN
+    color_series = pd.Series(nan_color, index=gdf.index)
+
+    # Zeros
+    mask_zero = values == 0
+    color_series.loc[mask_zero] = zero_color
+
+    # Positive values → Jenks bins
+    mask_valid = values > 0
+    bin_ids = np.digitize(values[mask_valid], bins, right=True) - 1
+    bin_ids = np.clip(bin_ids, 0, n_bins - 1)
+    color_series.loc[mask_valid] = [colors_list[j] for j in bin_ids]
+
+    # Plot
+    gdf.plot(
+        color=color_series,
+        edgecolor='black',
+        linewidth=0.3,
+        ax=ax
+    )
+    ax.set_title(title, loc='left', pad=5, fontweight='bold',  fontsize=16)
+    ax.set_axis_off()
+
+# ----------------------------
+# LEGEND (right side)
+# ----------------------------
+handles = [
+    Patch(facecolor=nan_color, edgecolor='black', label='No data'),
+    Patch(facecolor=zero_color, edgecolor='black', label='Zero')
+]
+
+for i in range(n_bins):
+    label = f"{int(bins[i])} – {int(bins[i+1])}"
+    handles.append(Patch(facecolor=colors_list[i], edgecolor='black', label=label))
+
+from matplotlib.patches import Patch
+
+# Create a "title" patch (invisible)
+title_patch = Patch(facecolor='none', edgecolor='none', label='Points on road')
+
+# Legend handles with title first
+all_handles = [title_patch] + handles
+
+# Side legend
+ax_legend = fig.add_subplot(gs[:, 1])
+ax_legend.axis('off')
+
+leg = ax_legend.legend(
+    handles=all_handles,
+    loc='upper left',
+    frameon=False,
+    handlelength=1,    # length of color boxes
+    handletextpad=0.5, # space between box and text
+    labelspacing=1.2,   # vertical spacing
+    fontsize=12 
+)
+
+plt.tight_layout()
+plt.savefig(r"E:\paper2\Figures/Figures_final/fig8_roadnetworkCogerage_pointsOnRoads.svg",
+            dpi=300, bbox_inches='tight')
+plt.show()
+
+#%%
