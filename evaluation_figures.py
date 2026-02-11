@@ -78,92 +78,87 @@ def fmt_pct(p):
     else:
         # show enough decimals to make it visible
         return f"{p:.3f}%".rstrip("0").rstrip(".")# + "%"
-
 import matplotlib.pyplot as plt
-plt.style.use('ggplot') 
-#plt.style.use('tableau-colorblind10')
 
-fig, ax = plt.subplots(figsize=(8, 4))
+with plt.style.context('ggplot'):  # use ggplot style locally
+    fig, ax = plt.subplots(figsize=(8, 4))
 
-# colour by data source
-grey_categories = ["speed limit", "traffic statistics"]
-# create color list
-colors = [
-    "dimgray" if str(label).lower() in grey_categories else "#383a6b"
-    for label in summary.index
-]
-ax.barh(
-    summary.index,
-    summary["median_speed_kmh"],
-    color=colors
-)
-
-fig.patch.set_facecolor('white')  # figure background
-ax.set_facecolor('white')   
-ax.grid(False)  
-
-ax.set_xlabel("Median speed (km/h)")
-ax.set_ylabel("Speed source")
-#ax.set_ylabel(
-#    "Speed source",
-#    rotation=0,
-#    ha="left",
-#    va="bottom"
-#)
-#ax.yaxis.set_label_coords(-0.23, 1)
-
-# labels INSIDE the bars
-for i, (value, pct) in enumerate(
-    zip(summary["median_speed_kmh"], summary["pct"])
-):
-    ax.text(
-        value * 0.02,          
-        i,
-        fmt_pct(pct),
-        va="center",
-        ha="left",
-        fontsize=10,
-        #fontweight="bold",
-        color="white"
+    # colour by data source
+    grey_categories = ["speed limit", "traffic statistics"]
+    colors = [
+        "dimgray" if str(label).lower() in grey_categories else "#383a6b"
+        for label in summary.index
+    ]
+    ax.barh(
+        summary.index,
+        summary["median_speed_kmh"],
+        color=colors
     )
 
-# Make axes lines visible
-#for spine in ax.spines.values():
-#    spine.set_visible(True)
-#    spine.set_color('black')
-#    spine.set_linewidth(1.2)  
+    fig.patch.set_facecolor('white')
+    ax.set_facecolor('white')
+    ax.grid(False)
 
-# Show only the bottom spine
-ax.spines['bottom'].set_visible(True)
-ax.spines['bottom'].set_color('black')
-ax.spines['bottom'].set_linewidth(0.5)
+    ax.set_xlabel("Median speed (km/h)", fontsize=12)
+    ax.set_ylabel("Speed source", fontsize=12)
+    ax.tick_params(axis='y', labelsize=10)
+    ax.tick_params(axis='x', labelsize=10)
 
-# Hide other spines
-ax.spines['top'].set_visible(False)
-ax.spines['left'].set_visible(False)
-ax.spines['right'].set_visible(False)
+    # Labels inside the bars
+    for i, (value, pct) in enumerate(zip(summary["median_speed_kmh"], summary["pct"])):
+        ax.text(
+            value * 0.02,
+            i,
+            fmt_pct(pct),
+            va="center",
+            ha="left",
+            fontsize=10,
+            color="white"
+        )
+
+    # Only show bottom spine
+    ax.spines['bottom'].set_visible(True)
+    ax.spines['bottom'].set_color('black')
+    ax.spines['bottom'].set_linewidth(0.5)
+    ax.spines['top'].set_visible(False)
+    ax.spines['left'].set_visible(False)
+    ax.spines['right'].set_visible(False)
+
+    from matplotlib.patches import Patch
+    legend_elements = [
+        Patch(facecolor="#383a6b", label="Intrinsic"),
+        Patch(facecolor="dimgray", label="Supplementary")
+    ]
+    #legend = ax.legend(
+    #    handles=legend_elements,
+    #    frameon=False,
+    #    loc="lower right",
+    #    bbox_to_anchor=(-0.28, 0.03),
+    #    fontsize=10
+    #)
+    legend = ax.legend(
+        handles=legend_elements,
+        frameon=False,
+        loc="lower right",  
+        #bbox_to_anchor=(0.98, 0.99),
+        fontsize=10
+    )
+
+    for text in legend.get_texts():
+        text.set_color("#555555")
+
+    ax.set_axisbelow(True)  # ensures grid is behind bars
+    ax.xaxis.grid(True, linestyle=':', color='grey', linewidth=0.8, alpha=0.5)
 
 
-from matplotlib.patches import Patch
-legend_elements = [
-    Patch(facecolor="#383a6b", label="Intrinsic"),
-    Patch(facecolor="dimgray", label="Supplementary")
-]
-legend = ax.legend(
-    handles=legend_elements,
-    frameon=False,
-    loc="lower right",              # anchor point of legend box
-    bbox_to_anchor=(-0.28, 0.03),   # move it outside left
-    fontsize=9
-)
-# Ensure legend text is same as ggplot style
-for text in legend.get_texts():
-    text.set_color("#555555")
+    plt.tight_layout()
+    plt.savefig(
+        r"E:\paper2\Figures/Figures_final/fig4DistributionOfSpeedSourceAndMedianSpedSourceSpeed.svg",
+        dpi=300,
+        bbox_inches='tight'
+    )
+    plt.show()
 
-
-plt.tight_layout()
-plt.savefig(r"E:\paper2\Figures/Figures_final/fig4DistributionOfSpeedSourceAndMedianSpedSourceSpeed.svg", dpi=300, bbox_inches='tight')
-plt.show()
 
 
 
