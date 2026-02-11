@@ -145,6 +145,23 @@ ax.spines['top'].set_visible(False)
 ax.spines['left'].set_visible(False)
 ax.spines['right'].set_visible(False)
 
+
+from matplotlib.patches import Patch
+legend_elements = [
+    Patch(facecolor="#383a6b", label="Intrinsic"),
+    Patch(facecolor="dimgray", label="Supplementary")
+]
+legend = ax.legend(
+    handles=legend_elements,
+    frameon=False,
+    loc="lower right",              # anchor point of legend box
+    bbox_to_anchor=(-0.28, 0.03),   # move it outside left
+    fontsize=9
+)
+# Ensure legend text is black
+for text in legend.get_texts():
+    text.set_color("black")
+
 plt.tight_layout()
 plt.show()
 
