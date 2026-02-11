@@ -195,138 +195,94 @@ print(median_dt_per_tid.dt.max())       # 9,884 --> 2 h 45 min
 #%%
 import pandas as gpd
 n_pts_trajs_u = pd.read_parquet(r"E:\paper2\Figures\dfs/InformationLoss_df.parquet")
-
-#%% (1) boxplot for information loss
-import seaborn as sns
-import matplotlib.pyplot as plt
-import numpy as np
-
-# apply ggplot style
-plt.style.use('ggplot')
-
 # melt the DataFrame to long format
 n_pts_trajs_u_melt = n_pts_trajs_u.melt(value_vars=['il_cloaked', 'il_filled'],
                   var_name='type', value_name='il_value')
 
+# %% (1) information loss - B style
+#%% plotting
 fig, ax = plt.subplots(figsize=(6, 4))
-sns.boxplot(x='type', y='il_value', data=n_pts_trajs_u_melt, palette='Set2')
+ax.set_facecolor('white')
 
-# optional: overlay the individual points
-#sns.stripplot(x='type', y='il_value', data=n_pts_trajs_u_melt, color='black', alpha=0.3, jitter=True)
+# Spines
+ax.spines['left'].set_color('black')
+ax.spines['left'].set_linewidth(1.5)
+ax.spines['bottom'].set_visible(False)
+ax.spines['top'].set_visible(False)
+ax.spines['right'].set_visible(False)
 
-# Compute quartiles for each box
-offset = 0.15
+# Horizontal grid lines
+ax.yaxis.grid(True, color='lightgrey', linestyle='--', linewidth=0.7)
+ax.xaxis.grid(False)
+
+x_positions = [0, 1]
+width = 0.4
+annotation_color = 'black'
+text_offset = 0.01 * (n_pts_trajs_u_melt['il_value'].max() - n_pts_trajs_u_melt['il_value'].min())
+
+colors = ['#cb1f73', '#383a6b']  # mimic B color scheme
+
 for i, col in enumerate(['il_cloaked', 'il_filled']):
-    values = n_pts_trajs_u[col].dropna()
-    q1 = np.percentile(values, 25)
-    median = np.median(values)
-    q3 = np.percentile(values, 75)
-    min_val = values.min()
-    max_val = values.max()
+    data = n_pts_trajs_u[col].dropna()
+    bplot = ax.boxplot(
+        data,
+        positions=[x_positions[i]],
+        widths=width,
+        patch_artist=True,
+        showfliers=False
+    )
+    patch = bplot['boxes'][0]
+    patch.set_facecolor(colors[i])
+    patch.set_edgecolor('black')
+
+    for whisker in bplot['whiskers']:
+        whisker.set_color('black')
+        whisker.set_linewidth(1.2)
+    for cap in bplot['caps']:
+        cap.set_color('black')
+        cap.set_linewidth(1.2)
+    for median in bplot['medians']:
+        median.set_color('black')
+        median.set_linewidth(1.5)
+
+    # Annotate quartiles
+    Q1 = np.percentile(data, 25)
+    median_val = np.median(data)
+    Q3 = np.percentile(data, 75)
+    lower_whisker = bplot['whiskers'][0].get_ydata()[1]
+    upper_whisker = bplot['whiskers'][1].get_ydata()[1]
+    quartiles = [lower_whisker, Q1, median_val, Q3, upper_whisker]
     
-    # Annotate quartiles on the plot
-    for val, pos in zip([min_val, q1, median, q3, max_val], ['Min','Q1','Median','Q3','Max']):
+    for val in quartiles:
+        val_clipped = np.clip(val, ax.get_ylim()[0], ax.get_ylim()[1])
         ax.text(
-            i + offset, val, f'{val:.1f}', 
-            ha='center', va='bottom', fontsize=8, color='black'
-        )
-
-plt.title('Information loss', fontsize=12)
-plt.ylabel('Information loss (%)', fontsize=10)
-plt.xlabel('Trajectory release version')
-
-# invert y-axis
-plt.gca().invert_yaxis()
-
-# rename x axis labels
-plt.xticks(
-    ticks=[0, 1],  # positions of the boxes
-    labels=['Cloaked\n 2 significant locations, 100 to 150m', 'Filled']  # new labels
-)
-
-#plt.savefig(r"E:\paper2\Figures/IL_boxplot.png", dpi=300, bbox_inches='tight')
-
-
-plt.show()
-
-
-#%% 4.3 C (III) change in total distance recorded
-length_total_u = pd.read_parquet(r'E:\paper2\Figures\dfs/totalTrajectoryLength_user.parquet')
-
-#%% get boxplot of these
-import numpy as np
-import seaborn as sns
-import matplotlib.pyplot as plt
-
-# Melted DataFrame
-length_total_u_melt = length_total_u.melt(
-    value_vars=['pct_diff_cloaked', 'pct_diff_filled'],
-    var_name='type',
-    value_name='dlength_value'
-)
-
-fig, ax = plt.subplots(figsize=(6, 4))
-sns.boxplot(
-    x='type',
-    y='dlength_value',
-    data=length_total_u_melt,
-    palette='Set2',
-    showfliers=False
-)
-
-# Get box positions (0,1,...)
-xticks = ax.get_xticks()
-columns = ['pct_diff_cloaked', 'pct_diff_filled']
-
-for i, col in enumerate(columns):
-    # Get finite values for this column
-    values = length_total_u[col][np.isfinite(length_total_u[col])]
-
-    # Compute stats
-    q1 = np.percentile(values, 25)
-    median = np.median(values)
-    q3 = np.percentile(values, 75)
-    iqr = q3 - q1
-    lower_whisker = values[values >= q1 - 1.5 * iqr].min()
-    upper_whisker = values[values <= q3 + 1.5 * iqr].max()
-
-    stats = {
-        'LW': lower_whisker,
-        'Q1': q1,
-        'Median': median,
-        'Q3': q3,
-        'UW': upper_whisker
-    }
-
-    # Annotate
-    for label, y in stats.items():
-        ax.text(
-            xticks[i],           # exact box position
-            y,
-            f'{y:.1f}',
+            x_positions[i],
+            val_clipped + text_offset,
+            f'{val:.1f}',
             ha='center',
             va='bottom',
             fontsize=8,
-            bbox=dict(boxstyle='round,pad=0.2', facecolor='white', alpha=0.7)
+            color=annotation_color,
+            bbox=dict(boxstyle='round,pad=0.2', facecolor='white', alpha=0.5),
+            clip_on=True
         )
 
-# Optional: customize axes
-ax.set_title('total trajectory length by user', fontsize=12)
-ax.set_ylabel('Change in total distance recorded (%)', fontsize=10)
-ax.set_xlabel('Trajectory release version')
+# X-axis labels like B
+ax.set_xticks([0, 1])
+ax.set_xticklabels(['t$_{c}$','t$_{f}$'], fontsize=14, color=annotation_color)
 
-# Custom x-tick labels
-ax.set_xticklabels([
-    'Cloaked\n2 significant locations, 100 to 150m',
-    'Filled'
-])
+ax.set_ylabel('Information loss (%)', fontsize=12, color=annotation_color)
 
-#plt.savefig(r"E:\paper2\Figures/TrajectoryTotalLength_boxplot.png", dpi=300, bbox_inches='tight')
+# Invert y-axis
+ax.invert_yaxis()
 
+plt.tight_layout()
 plt.show()
 
 
-#%% ROG and MCP boxplot
+
+
+#%% (2) ROG and MCP boxplot
 # load data
 rog_all = pd.read_csv(r"E:\paper2\Data\RadiusOfGyration_splits\rog.csv")
 mcp_u_change = pd.read_parquet(r'E:\paper2\Figures\MCP/MCP_change.parquet')
@@ -336,6 +292,7 @@ import pandas as pd
 import seaborn as sns
 import matplotlib.pyplot as plt
 from matplotlib.patches import Patch
+import numpy as np
 
 plt.style.use('ggplot')
 
@@ -359,11 +316,9 @@ mcp_melt['metric'] = 'MCP'
 combined = pd.concat([rog_melt[['release','metric','value']],
                       mcp_melt[['release','metric','value']]])
 
-# --- Combined labels for plotting order ---
+# --- Combined labels and box settings ---
 combined['x_label'] = combined['metric'] + ' ' + combined['release']
 box_order = ['RoG Cloaked', 'MCP Cloaked', 'RoG Filled', 'MCP Filled']
-
-# --- Colors and hatches ---
 box_colors = {
     'RoG Cloaked': '#cb1f73',  
     'RoG Filled': '#383a6b',   
@@ -376,14 +331,25 @@ box_hatches = {
     'MCP Cloaked': '///',  
     'MCP Filled': '///'
 }
-
-# --- Manual x positions for tight groups ---
 x_positions = [0, 0, 1.2, 1.2]
 width = 0.4
 
 # --- Plot ---
 fig, ax = plt.subplots(figsize=(8,5))
+ax.set_facecolor('white')
 
+# Spines: only y-axis visible
+ax.spines['left'].set_color('black')
+ax.spines['left'].set_linewidth(1.5)
+ax.spines['bottom'].set_visible(False)
+ax.spines['top'].set_visible(False)
+ax.spines['right'].set_visible(False)
+
+# Horizontal grid lines only
+ax.yaxis.grid(True, color='lightgrey', linestyle='--', linewidth=0.7)
+ax.xaxis.grid(False)
+
+# --- Draw boxplots ---
 for xpos, label in zip(x_positions, box_order):
     data = combined.loc[combined['x_label'] == label, 'value']
     offset = -0.2 if 'RoG' in label else 0.2
@@ -409,24 +375,46 @@ for xpos, label in zip(x_positions, box_order):
     for median in bplot['medians']:
         median.set_color('black')
         median.set_linewidth(1.5)
+    
+    # --- Quartile annotations: lower whisker, Q1, median, Q3, upper whisker ---
+    positions = ['whiskers','boxes','medians','boxes','whiskers']  # lower, Q1, median, Q3, upper
+    values = [
+        bplot['whiskers'][0].get_ydata()[1],  # lower whisker
+        np.percentile(data, 25),
+        np.median(data),
+        np.percentile(data, 75),
+        bplot['whiskers'][1].get_ydata()[1]   # upper whisker
+    ]
+    
+    # place annotations with white opaque background
+    for val in values:
+        val_clipped = np.clip(val, ax.get_ylim()[0], ax.get_ylim()[1])
+        ax.text(
+            xpos + offset,
+            val_clipped,
+            f'{val:.1f}',
+            ha='center',
+            va='bottom',
+            fontsize=10,
+            color='black',
+            bbox=dict(boxstyle='round,pad=0.2', facecolor='white', alpha=0.3),
+            clip_on=True
+        )
 
 # --- X-axis labels ---
 ax.set_xticks([0, 1.2])
 ax.set_xticklabels(['t$_{c}$','t$_{f}$'], fontsize=14)
 
-# --- Labels and title ---
-ax.set_xlabel('Trajectory release version', fontsize=12)
+# --- Labels ---
 ax.set_ylabel('Change in activity space (%)', fontsize=12)
-ax.set_title('RoG and 95% MCP grouped by release', fontsize=14)
 
-# --- Simplified legend ---
+# --- Legend ---
 legend_patches = [
     Patch(facecolor='white', edgecolor='black', hatch='', label='RoG'),
     Patch(facecolor='white', edgecolor='black', hatch='///', label='MCP')
 ]
 leg = ax.legend(handles=legend_patches, frameon=False,
                 fontsize=10, title_fontsize=11, loc='upper right')
-
 for text in leg.get_texts():
     text.set_color('black')
 
@@ -434,78 +422,202 @@ plt.tight_layout()
 plt.show()
 
 
+
 #%%
 
 
-#%% more classic backup
-#import pandas as pd
-#import numpy as np
-#import seaborn as sns
-#import matplotlib.pyplot as plt
+#%% (3) change in total distance recorded
+length_total_u = pd.read_parquet(r'E:\paper2\Figures\dfs/totalTrajectoryLength_user.parquet')
+# Melted DataFrame
+length_total_u_melt = length_total_u.melt(
+    value_vars=['pct_diff_cloaked', 'pct_diff_filled'],
+    var_name='type',
+    value_name='dlength_value'
+)
 
-#plt.style.use('ggplot')
 
-# === Prepare data ===
+# %% (3) total distance recorded - B style
+fig, ax = plt.subplots(figsize=(6, 4))
+ax.set_facecolor('white')
 
-# Melt ROG
-#rog_melt = rog_all.melt(
-#    value_vars=['pct_diff_cloaked_rog', 'pct_diff_filled_rog'],
-#    var_name='type',
-#    value_name='value'
-#)
+# Spines
+ax.spines['left'].set_color('black')
+ax.spines['left'].set_linewidth(1.5)
+ax.spines['bottom'].set_visible(False)
+ax.spines['top'].set_visible(False)
+ax.spines['right'].set_visible(False)
 
-#rog_melt['release'] = rog_melt['type'].apply(lambda x: 'Cloaked' if 'cloaked' in x else 'Filled')
-#rog_melt['metric'] = 'RoG'
+# Horizontal grid
+ax.yaxis.grid(True, color='lightgrey', linestyle='--', linewidth=0.7)
+ax.xaxis.grid(False)
 
-# Melt MCP
-#mcp_melt = mcp_u_change.melt(
-#    value_vars=['pct_diff_cloaked_mcp', 'pct_diff_filled_mcp'],
-#    var_name='type',
-#    value_name='value'
-#)
+x_positions = [0, 1]
+width = 0.4
+annotation_color = 'black'
+text_offset = 0.01 * (length_total_u_melt['dlength_value'].max() - length_total_u_melt['dlength_value'].min())
 
-#mcp_melt['release'] = mcp_melt['type'].apply(lambda x: 'Cloaked' if 'cloaked' in x else 'Filled')
-#mcp_melt['metric'] = 'MCP'
+colors = ['#cb1f73', '#383a6b']  # mimic B color scheme
 
-# Combine into one DataFrame
-#combined = pd.concat([rog_melt[['release','metric','value']], 
-#                      mcp_melt[['release','metric','value']]])
+for i, col in enumerate(['pct_diff_cloaked', 'pct_diff_filled']):
+    data = length_total_u[col][np.isfinite(length_total_u[col])]
+    bplot = ax.boxplot(
+        data,
+        positions=[x_positions[i]],
+        widths=width,
+        patch_artist=True,
+        showfliers=False
+    )
+    patch = bplot['boxes'][0]
+    patch.set_facecolor(colors[i])
+    patch.set_edgecolor('black')
 
-# Optional: set order for nicer plotting
-#release_order = ['Cloaked', 'Filled']
-#metric_order = ['RoG','MCP']
+    for whisker in bplot['whiskers']:
+        whisker.set_color('black')
+        whisker.set_linewidth(1.2)
+    for cap in bplot['caps']:
+        cap.set_color('black')
+        cap.set_linewidth(1.2)
+    for median in bplot['medians']:
+        median.set_color('black')
+        median.set_linewidth(1.5)
 
-# === Plot grouped boxplot ===
-#fig, ax = plt.subplots(figsize=(8, 5))
+    # Annotate quartiles
+    Q1 = np.percentile(data, 25)
+    median_val = np.median(data)
+    Q3 = np.percentile(data, 75)
+    iqr = Q3 - Q1
+    lower_whisker = data[data >= Q1 - 1.5*iqr].min()
+    upper_whisker = data[data <= Q3 + 1.5*iqr].max()
+    quartiles = [lower_whisker, Q1, median_val, Q3, upper_whisker]
 
-#sns.boxplot(
-#    x='release',
-#    y='value',
-#    hue='metric',
-#    data=combined,
-#    palette={'RoG':'#383a6b', 'MCP':'dimgray'},
-#    showfliers=False
-#)
+    for val in quartiles:
+        val_clipped = np.clip(val, ax.get_ylim()[0], ax.get_ylim()[1])
+        ax.text(
+            x_positions[i],
+            val_clipped + text_offset,
+            f'{val:.1f}',
+            ha='center',
+            va='bottom',
+            fontsize=8,
+            color=annotation_color,
+            bbox=dict(boxstyle='round,pad=0.2', facecolor='white', alpha=0.5),
+            clip_on=True
+        )
 
-# Optional: labels and title
-#ax.set_xlabel('Trajectory release version')
-#ax.set_ylabel('Change in activity space (%)')
-#ax.set_title('RoG and 95% MCP grouped by release')
+# X-axis labels like B
+ax.set_xticks([0, 1])
+ax.set_xticklabels(['t$_{c}$','t$_{f}$'], fontsize=14, color=annotation_color)
 
-# Adjust legend
-#legend = ax.legend(
-    #title='Activity Space Measure',
-#    frameon=False,
-#    fontsize=9,
-#    title_fontsize=10,
-#    loc='upper right'
-#)
-#for text in legend.get_texts():
-#    text.set_color("#555555")
-#legend.get_title().set_color("#555555")
+ax.set_xticks([0, 1])
+ax.set_xticklabels(['t$_{c}$','t$_{f}$'], fontsize=14, color=annotation_color)
 
-#ax.set_xticklabels(['t$_{c}$', 't$_{f}$'], fontsize=14)
+ax.set_ylabel('Change in total distance recorded (%)', fontsize=12, color=annotation_color)
 
-#plt.tight_layout()
-#plt.show()
+# Invert y-axis
+ax.invert_yaxis()
 
+plt.tight_layout()
+plt.show()
+
+
+#%% bocpxlots on one panel
+# ---------------- Panel with aligned baselines ----------------
+fig, axs = plt.subplots(1, 3, figsize=(18,5), sharey=False)
+
+# Common settings
+annotation_color = '#555555'
+box_colors = ['#cb1f73', '#383a6b']
+width = 0.4
+letter_labels = ['A','B','C']
+
+x_positions = [0, 1.2]  # consistent spacing for all plots
+
+# ---------------- Plot A ----------------
+ax = axs[0]
+ax.set_facecolor('white')
+ax.spines['left'].set_color('black'); ax.spines['left'].set_linewidth(1.5)
+ax.spines['bottom'].set_visible(False); ax.spines['top'].set_visible(False); ax.spines['right'].set_visible(False)
+ax.yaxis.grid(True, color='lightgrey', linestyle='--', linewidth=0.7)
+ax.xaxis.grid(False)
+
+for i, col in enumerate(['il_cloaked','il_filled']):
+    data = n_pts_trajs_u[col].dropna()
+    bplot = ax.boxplot(data, positions=[x_positions[i]], widths=width,
+                       patch_artist=True, showfliers=False)
+    patch = bplot['boxes'][0]; patch.set_facecolor(box_colors[i]); patch.set_edgecolor('black')
+    for whisker in bplot['whiskers']: whisker.set_color('black'); whisker.set_linewidth(1.2)
+    for cap in bplot['caps']: cap.set_color('black'); cap.set_linewidth(1.2)
+    for median in bplot['medians']: median.set_color('black'); median.set_linewidth(1.5)
+
+ax.set_xticks(x_positions)
+ax.set_xticklabels(['t$_{c}$','t$_{f}$'], fontsize=14, color=annotation_color)
+ax.set_ylabel('Information loss (%)', fontsize=16, color=annotation_color)
+ax.invert_yaxis()
+ax.set_title(f'{letter_labels[0]}', loc='left', fontsize=16, fontweight='bold')
+
+# ---------------- Plot B ----------------
+ax = axs[1]
+ax.set_facecolor('white')
+ax.spines['left'].set_color('black'); ax.spines['left'].set_linewidth(1.5)
+ax.spines['bottom'].set_visible(False); ax.spines['top'].set_visible(False); ax.spines['right'].set_visible(False)
+ax.yaxis.grid(True, color='lightgrey', linestyle='--', linewidth=0.7)
+ax.xaxis.grid(False)
+
+box_order = ['RoG Cloaked','MCP Cloaked','RoG Filled','MCP Filled']
+x_positions_B = [0,0,1.2,1.2]
+box_hatches = {'RoG Cloaked':'','RoG Filled':'','MCP Cloaked':'///','MCP Filled':'///'}
+
+for xpos,label in zip(x_positions_B, box_order):
+    data = combined.loc[combined['x_label']==label,'value']
+    offset = -0.2 if 'RoG' in label else 0.2
+    bplot = ax.boxplot(data, positions=[xpos+offset], widths=width, patch_artist=True, showfliers=False)
+    patch = bplot['boxes'][0]; patch.set_facecolor(box_colors[0] if 'Cloaked' in label else box_colors[1])
+    patch.set_edgecolor('black'); patch.set_hatch(box_hatches[label])
+    for whisker in bplot['whiskers']: whisker.set_color('black'); whisker.set_linewidth(1.2)
+    for cap in bplot['caps']: cap.set_color('black'); cap.set_linewidth(1.2)
+    for median in bplot['medians']: median.set_color('black'); median.set_linewidth(1.5)
+
+ax.set_xticks([0,1.2])
+ax.set_xticklabels(['t$_{c}$','t$_{f}$'], fontsize=14, color=annotation_color)
+ax.set_ylabel('Change in activity space (%)', fontsize=16, color=annotation_color)
+ax.set_title(f'{letter_labels[1]}', loc='left', fontsize=16, fontweight='bold')
+
+# Add legend
+from matplotlib.patches import Patch
+legend_patches = [
+    Patch(facecolor='white', edgecolor='black', hatch='', label='RoG'),
+    Patch(facecolor='white', edgecolor='black', hatch='///', label='MCP')
+]
+ax.legend(handles=legend_patches, frameon=False, fontsize=14, title_fontsize=11, loc='upper right')
+
+# ---------------- Plot C ----------------
+ax = axs[2]
+ax.set_facecolor('white')
+ax.spines['left'].set_color('black'); ax.spines['left'].set_linewidth(1.5)
+ax.spines['bottom'].set_visible(False); ax.spines['top'].set_visible(False); ax.spines['right'].set_visible(False)
+ax.yaxis.grid(True, color='lightgrey', linestyle='--', linewidth=0.7)
+ax.xaxis.grid(False)
+
+for i,col in enumerate(['pct_diff_cloaked','pct_diff_filled']):
+    data = length_total_u[col][np.isfinite(length_total_u[col])]
+    bplot = ax.boxplot(data, positions=[x_positions[i]], widths=width, patch_artist=True, showfliers=False)
+    patch = bplot['boxes'][0]; patch.set_facecolor(box_colors[i]); patch.set_edgecolor('black')
+    for whisker in bplot['whiskers']: whisker.set_color('black'); whisker.set_linewidth(1.2)
+    for cap in bplot['caps']: cap.set_color('black'); cap.set_linewidth(1.2)
+    for median in bplot['medians']: median.set_color('black'); median.set_linewidth(1.5)
+
+ax.set_xticks(x_positions)
+ax.set_xticklabels(['t$_{c}$','t$_{f}$'], fontsize=14, color=annotation_color)
+ax.set_ylabel('Change in total distance recorded (%)', fontsize=16, color=annotation_color)
+ax.invert_yaxis()
+ax.set_title(f'{letter_labels[2]}', loc='left', fontsize=16, fontweight='bold')
+
+
+#  to align the lines of A and B
+axs[0].set_ylim(30, -110)   # Plot A
+axs[1].set_ylim(-30, 110)   # Plot B
+
+plt.tight_layout()
+plt.savefig(r"E:\paper2\Figures/Figures_final/fig6_userbasedEvaluation_boxplots.svg", dpi=300, bbox_inches='tight')
+
+plt.show()
