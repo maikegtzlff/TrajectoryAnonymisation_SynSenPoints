@@ -920,3 +920,192 @@ plt.show()
 
 speed_class.head()
 # mm_median_speed, c_median_speed, f_median_speed
+
+#%%
+import pandas as pd
+
+# Define your new bins and labels
+bins = [0, 5, 20, 30, 50, 70, 80, 110, float('inf')]
+labels = [
+    '0 to 5',
+    '>5 to 20',
+    '>20 to 30',
+    '>30 to 50',
+    '>50 to 70',
+    '>70 to 80',
+    '>80 to 110',
+    '>110'
+]
+
+# List of columns to reclassify
+speed_cols = ['mm_median_speed', 'c_median_speed', 'f_median_speed']
+
+# Apply pd.cut to create new class columns
+for col in speed_cols:
+    speed_class[f'{col}_class_2'] = pd.cut(
+        speed_class[col],
+        bins=bins,
+        labels=labels,
+        right=False,       # interval is left-closed, right-open
+        include_lowest=True
+    )
+
+# Check the new columns
+speed_class[[f'{col}_class_2' for col in speed_cols]].head()
+
+#%%
+import pandas as pd
+import matplotlib.pyplot as plt
+from matplotlib.ticker import PercentFormatter
+
+# Set larger font sizes globally
+plt.rcParams.update({
+    'font.size': 16,
+    'axes.titlesize': 16,
+    'axes.labelsize': 16,
+    'xtick.labelsize': 16,
+    'ytick.labelsize': 16,
+    'legend.fontsize': 16,
+    'legend.title_fontsize': 16
+})
+
+# --- Configuration ---
+speed_cols = ['mm_median_speed_class_2', 'c_median_speed_class_2', 'f_median_speed_class_2']
+col_labels = {
+    'mm_median_speed_class_2': "t$_{m}$",
+    'c_median_speed_class_2': "t$_{c}$",
+    'f_median_speed_class_2': "t$_{f}$"
+}
+
+# Ensure time_period is string
+speed_class['time_period'] = speed_class['time_period'].astype(str)
+
+# Stack order for speed classes (bottom to top)
+stack_order = [
+    '0 to 5',
+    '>5 to 20',
+    '>20 to 30',
+    '>30 to 50',
+    '>50 to 70',
+    '>70 to 80',
+    '>80 to 110',
+    '>110'
+]
+
+# Color palette: yellow to red
+palette = plt.get_cmap('YlOrRd')
+colors = {cls: palette(i / (len(stack_order)-1)) for i, cls in enumerate(stack_order)}
+
+# --- Compute percentages ---
+percent_data = []
+ordered_periods = ['Morning Peak', 'Flat Peak', 'Evening Peak', 'Nighttime']
+speed_class['time_period'] = pd.Categorical(speed_class['time_period'],
+                                            categories=ordered_periods,
+                                            ordered=True)
+time_periods = ordered_periods
+
+for col in speed_cols:
+    for tp in time_periods:
+        subset = speed_class[speed_class['time_period'] == tp]
+        counts = subset[col].value_counts(normalize=True)
+        for cls in stack_order:
+            pct = counts.get(cls, 0)  # default to 0 if class missing
+            percent_data.append({
+                'time_period': tp,
+                'speed_type': col,
+                'speed_class': cls,
+                'percent': pct
+            })
+
+percent_df = pd.DataFrame(percent_data)
+
+# --- Plot grouped stacked bars ---
+fig, ax = plt.subplots(figsize=(14,6))
+bar_width = 0.25
+gap_between_periods = 0.2
+
+# Compute x positions and labels
+all_positions = []
+all_labels = []
+for j, tp in enumerate(time_periods):
+    base = j * (len(speed_cols) * bar_width + gap_between_periods)
+    for i, col in enumerate(speed_cols):
+        pos = base + i * bar_width
+        all_positions.append(pos)
+        all_labels.append(col_labels[col])
+
+# Draw bars
+for i, col in enumerate(speed_cols):
+    left = [j * (len(speed_cols) * bar_width + gap_between_periods) + i * bar_width for j in range(len(time_periods))]
+    bottom = [0]*len(time_periods)
+    
+    for cls in stack_order:
+        heights = percent_df[(percent_df['speed_type']==col) & (percent_df['speed_class']==cls)]['percent'].values
+        ax.bar(
+            left,
+            heights,
+            bar_width,
+            bottom=bottom,
+            color=colors[cls],
+            edgecolor='white',
+            linewidth=0.8
+        )
+        bottom = [b + h for b, h in zip(bottom, heights)]
+
+# X-axis labels (tm, tc, tf)
+ax.set_xticks(all_positions)
+ax.set_xticklabels(all_labels)
+
+# Add top-level labels for time periods
+for j, tp in enumerate(time_periods):
+    base = j * (len(speed_cols) * bar_width + gap_between_periods)
+    mid = base + (len(speed_cols)-1)/2 * bar_width
+    ax.text(
+        mid,
+        1.02,  # slightly above 100%
+        tp,
+        ha='center',
+        va='bottom',
+        transform=ax.get_xaxis_transform(),
+        fontsize=16,
+        fontweight='bold'
+    )
+
+# --- Y-axis formatting ---
+ax.yaxis.set_major_formatter(PercentFormatter(1.0))
+ax.set_ylabel('Percentage of trajectory points')
+
+# Remove grey background
+ax.set_facecolor('white')
+
+# Horizontal dotted lines
+ax.yaxis.grid(True, linestyle=':', color='grey', linewidth=0.8, alpha=0.5)
+
+# Show only left spine as y-axis line
+ax.spines['left'].set_visible(True)
+ax.spines['left'].set_linewidth(1.5)
+ax.spines['left'].set_color('black')
+ax.spines['top'].set_visible(False)
+ax.spines['right'].set_visible(False)
+ax.spines['bottom'].set_visible(False)
+
+# --- Legend on the right with numeric ranges ---
+numeric_labels = stack_order  # already numeric bins
+legend_handles = [plt.Rectangle((0,0),1,1,color=colors[cls]) for cls in stack_order]
+
+ax.legend(
+    legend_handles,
+    numeric_labels,
+    title='Speed (km/h)',
+    loc='center left',
+    bbox_to_anchor=(1.02, 0.5),  # right of axes, centered vertically
+    ncol=1,
+    frameon=False
+)
+
+plt.tight_layout()
+plt.savefig(r"E:\paper2\Figures/Figures_final/fig7_MedianSpeedUserTimeOfDay_stackedBars_v2.svg",
+            dpi=300, bbox_inches='tight')
+plt.show()
+
+
