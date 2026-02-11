@@ -729,4 +729,194 @@ ax.legend(
 
 #plt.tight_layout(rect=[0, 0, 0.88, 1]) 
 plt.tight_layout()
+plt.savefig(r"E:\paper2\Figures/Figures_final/fig9_roadLevelBasedEvaluation_MedianAnd85thPercentileSpeed_boxplots.svg", dpi=300, bbox_inches='tight')
 plt.show()
+
+
+
+
+
+
+#%%
+######################################################################################
+######################################################################################
+##################### 4.3.4	Change in median speed by individuals ####################
+######################################################################################
+import pandas as pd
+speed_class = pd.read_parquet(r'E:\paper2\Figures\dfs/speed_class_cleanedMax_150kmh.parquet')
+
+#%% update speed class
+#%% now class them as low to high speed
+#	walking: 0 to 5km/h - if median speed is this low user is not driving
+#   Low-speed: 5 to 20
+#	Mid-speed 1: 20 to 40
+#   Mid-speed 2: 40 to 60
+#	High-speed 1: 60 to 80 km/h
+#   High-speed 2: 80 to 150km/h
+
+#%% look at histograms
+#%% multiple trajectory versions on one historgam
+#%% multiple trajectory versions on one histogram
+import pandas as pd
+import matplotlib.pyplot as plt
+from matplotlib.ticker import PercentFormatter
+
+# Set larger font sizes globally
+plt.rcParams.update({
+    'font.size': 16,
+    'axes.titlesize': 16,
+    'axes.labelsize': 16,
+    'xtick.labelsize': 16,
+    'ytick.labelsize': 16,
+    'legend.fontsize': 16,
+    'legend.title_fontsize': 16
+})
+
+# --- Configuration ---
+speed_cols = ['mm_median_speed_class', 'c_median_speed_class', 'f_median_speed_class']
+col_labels = {
+    'mm_median_speed_class': "t$_{m}$",
+    'c_median_speed_class': "t$_{c}$",
+    'f_median_speed_class': "t$_{f}$"
+}
+
+# Ensure time_period is string
+speed_class['time_period'] = speed_class['time_period'].astype(str)
+
+# Stack order for speed classes (bottom to top)
+stack_order = [
+    'walking',
+    'Low-speed',
+    'Mid-speed 1',
+    'Mid-speed 2',
+    'High-speed 1',
+    'High-speed 2'
+]
+
+# Color palette: yellow to red
+palette = plt.get_cmap('YlOrRd')
+colors = {cls: palette(i / (len(stack_order)-1)) for i, cls in enumerate(stack_order)}
+
+# --- Compute percentages ---
+percent_data = []
+ordered_periods = ['Morning Peak', 'Flat Peak', 'Evening Peak', 'Nighttime']
+speed_class['time_period'] = pd.Categorical(speed_class['time_period'],
+                                            categories=ordered_periods,
+                                            ordered=True)
+time_periods = ordered_periods
+
+for col in speed_cols:
+    for tp in time_periods:
+        subset = speed_class[speed_class['time_period'] == tp]
+        counts = subset[col].value_counts(normalize=True)
+        for cls in stack_order:
+            pct = counts.get(cls, 0)  # default to 0 if class missing
+            percent_data.append({
+                'time_period': tp,
+                'speed_type': col,
+                'speed_class': cls,
+                'percent': pct
+            })
+
+percent_df = pd.DataFrame(percent_data)
+
+# --- Plot grouped stacked bars ---
+fig, ax = plt.subplots(figsize=(14,6))
+bar_width = 0.25
+gap_between_periods = 0.2
+
+# Compute x positions and labels
+all_positions = []
+all_labels = []
+for j, tp in enumerate(time_periods):
+    base = j * (len(speed_cols) * bar_width + gap_between_periods)
+    for i, col in enumerate(speed_cols):
+        pos = base + i * bar_width
+        all_positions.append(pos)
+        all_labels.append(col_labels[col])
+
+# Draw bars
+for i, col in enumerate(speed_cols):
+    left = [j * (len(speed_cols) * bar_width + gap_between_periods) + i * bar_width for j in range(len(time_periods))]
+    bottom = [0]*len(time_periods)
+    
+    for cls in stack_order:
+        heights = percent_df[(percent_df['speed_type']==col) & (percent_df['speed_class']==cls)]['percent'].values
+        ax.bar(
+            left,
+            heights,
+            bar_width,
+            bottom=bottom,
+            color=colors[cls],
+            edgecolor='white',
+            linewidth=0.8
+        )
+        bottom = [b + h for b, h in zip(bottom, heights)]
+
+# X-axis labels (tm, tc, tf)
+ax.set_xticks(all_positions)
+ax.set_xticklabels(all_labels)
+
+# Add top-level labels for time periods
+for j, tp in enumerate(time_periods):
+    base = j * (len(speed_cols) * bar_width + gap_between_periods)
+    mid = base + (len(speed_cols)-1)/2 * bar_width
+    ax.text(
+        mid,
+        1.02,  # slightly above 100%
+        tp,
+        ha='center',
+        va='bottom',
+        transform=ax.get_xaxis_transform(),
+        fontsize=16,
+        fontweight='bold'
+    )
+
+# --- Y-axis formatting ---
+ax.yaxis.set_major_formatter(PercentFormatter(1.0))
+ax.set_ylabel('Percentage of trajectory points')
+
+# Remove grey background
+ax.set_facecolor('white')
+
+# Horizontal dotted lines like boxplot style
+ax.yaxis.grid(True, linestyle=':', color='grey', linewidth=0.8, alpha=0.5)
+
+# Show only left spine as y-axis line
+ax.spines['left'].set_visible(True)
+ax.spines['left'].set_linewidth(1.5)
+ax.spines['left'].set_color('black')
+ax.spines['top'].set_visible(False)
+ax.spines['right'].set_visible(False)
+ax.spines['bottom'].set_visible(False)
+
+# --- Legend underneath with numeric ranges ---
+numeric_labels = [
+    '0 to 5',      # walking
+    '>5 to 20',     # Low-speed
+    '>20 to 40',    # Mid-speed 1
+    '>40 to 60',    # Mid-speed 2
+    '>60 to 80',    # High-speed 1
+    '>80 to 150'    # High-speed 2
+]
+
+legend_handles = [plt.Rectangle((0,0),1,1,color=colors[cls]) for cls in stack_order]
+ax.legend(
+    legend_handles,
+    numeric_labels,
+    title='Speed (km/h)',
+    loc='upper center',
+    bbox_to_anchor=(0.5, -0.15),
+    ncol=len(stack_order),
+    frameon=False
+)
+
+plt.tight_layout()
+plt.savefig(r"E:\paper2\Figures/Figures_final/fig7_MedianSpeedUserTimeOfDay_stackedBars.svg", dpi=300, bbox_inches='tight')
+plt.show()
+
+
+#%% update the bar chart with matching speed classes from analysis later on
+
+speed_class.head()
+# mm_median_speed, c_median_speed, f_median_speed
