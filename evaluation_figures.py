@@ -1109,3 +1109,157 @@ plt.savefig(r"E:\paper2\Figures/Figures_final/fig7_MedianSpeedUserTimeOfDay_stac
 plt.show()
 
 
+
+
+
+#%%
+######################################################################################
+######################################################################################
+##################### 4.4.3 Road segments with aggregate speeds classed as speeding incident  ####################
+######################################################################################
+#%%
+speed_stats2 = pd.read_parquet(r'E:\paper2\Figures\RoadNetworkCoverage/final/Speed_TrajReleases_MedianSpeedOnEdge_AggregatedToEdge.parquet')
+# this is for all of Auckland
+
+#%%
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+
+# Apply ggplot style
+plt.style.use('ggplot')
+
+# Create new columns: median over maxspeed and p85 over maxspeed
+speed_stats2['mm_median_over_maxspeed'] = speed_stats2['mm_rep_speed_kmh_median'] > speed_stats2['maxspeed'] + 4
+speed_stats2['mm_p85_over_maxspeed'] = speed_stats2['mm_rep_speed_kmh_p85'] > speed_stats2['maxspeed'] + 4
+
+speed_stats2['c_median_over_maxspeed'] = speed_stats2['c_rep_speed_kmh_median'] > speed_stats2['maxspeed'] + 4
+speed_stats2['c_p85_over_maxspeed'] = speed_stats2['c_rep_speed_kmh_p85'] > speed_stats2['maxspeed'] + 4
+
+speed_stats2['f_median_over_maxspeed'] = speed_stats2['f_rep_speed_kmh_median'] > speed_stats2['maxspeed'] + 4
+speed_stats2['f_p85_over_maxspeed'] = speed_stats2['f_rep_speed_kmh_p85'] > speed_stats2['maxspeed'] + 4
+
+cols = [
+    "mm_median_over_maxspeed",
+    "mm_p85_over_maxspeed",
+    "c_median_over_maxspeed",
+    "c_p85_over_maxspeed",
+    "f_median_over_maxspeed",
+    "f_p85_over_maxspeed",
+]
+
+# Proportion of True
+prop = speed_stats2[cols].mean()
+df = prop.reset_index()
+df.columns = ["metric", "value"]
+
+df["value"] = df["value"] *100
+
+# Parse method + statistic
+df["method"] = df["metric"].str.extract(r"^(mm|c|f)")
+df["stat"] = df["metric"].str.extract(r"(median|p85)")
+
+method_map = {
+    "mm": "t$_{m}$",
+    "c": "t$_{c}$",
+    "f": "t$_{f}$"
+}
+
+df["method"] = df["method"].map(method_map)
+
+# Plot parameters
+bar_order = ["t$_{m}$", "t$_{c}$", "t$_{f}$"]
+colors = {
+    "t$_{m}$": "#e03a3c",   # Map-matched
+    "t$_{c}$": "#cb1f73",   # Cloaked
+    "t$_{f}$": "#383a6b"    # Filled
+}
+
+stats = ["median", "p85"]
+x = np.arange(len(stats))
+width = 0.25
+
+#%%
+# %%
+plt.figure(figsize=(10, 5))
+ax = plt.gca()  # get current axes
+
+# White background and no default grid
+ax.set_facecolor('white')
+ax.grid(False)
+
+all_positions = []
+all_labels = []
+
+# Draw bars with individual x-axis positions for each bar
+for i, method in enumerate(bar_order):
+    vals = (
+        df[df["method"] == method]
+        .set_index("stat")
+        .loc[stats, "value"]
+    )
+    bar_positions = x + i * width
+    all_positions.extend(bar_positions)
+    all_labels.extend([method for _ in stats])
+    
+    bars = ax.bar(
+        bar_positions,
+        vals,
+        width,
+        color=colors[method],
+        edgecolor='black'
+    )
+
+    # Add max value inside each bar
+    for bar, val in zip(bars, vals):
+        ax.text(
+            bar.get_x() + bar.get_width() / 2,
+            val - 2,  # inside the bar
+            f"{val:.0f}%",
+            ha='center',
+            va='top',
+            fontsize=14,
+            color='white',
+            fontweight='bold'
+        )
+
+# Set x-ticks for every bar
+ax.set_xticks(all_positions)
+ax.set_xticklabels(all_labels, fontsize=16)
+ax.set_ylabel("Road segments over speed limit (%)", fontsize=16)
+
+# Add top-level group labels
+group_labels = ["Median speed", "85th percentile speed"]
+for i, label in enumerate(group_labels):
+    group_center = x[i] + width * (len(bar_order) - 1) / 2
+    ax.text(
+        group_center,
+        1.02,
+        label,
+        ha='center',
+        va='bottom',
+        fontsize=16,
+        fontweight='bold',
+        transform=ax.get_xaxis_transform()
+    )
+
+# --- Add y-axis line and horizontal dotted lines ---
+ax.spines['left'].set_visible(True)
+ax.spines['left'].set_linewidth(1.5)
+ax.spines['left'].set_color('black')
+
+ax.spines['top'].set_visible(False)
+ax.spines['right'].set_visible(False)
+ax.spines['bottom'].set_visible(False)
+
+# Horizontal dotted lines for y-axis ticks
+ax.yaxis.grid(True, linestyle=':', color='grey', alpha=0.5, linewidth=0.8)
+ax.set_axisbelow(True)  # ensures grid is below bars
+
+plt.tight_layout()
+plt.savefig(r"E:\paper2\Figures/Figures_final/fig11_speedingincidents4kmh_allAkl.svg",
+            dpi=300, bbox_inches='tight')
+plt.show()
+
+
+
