@@ -190,7 +190,7 @@ print(median_dt_per_tid.dt.max())       # 9,884 --> 2 h 45 min
 
 ######################################################################################
 ######################################################################################
-################################## user level evaluation ##############################
+################################## user level evaluation #############################
 ######################################################################################
 #%%
 import pandas as gpd
@@ -620,4 +620,113 @@ axs[1].set_ylim(-30, 110)   # Plot B
 plt.tight_layout()
 plt.savefig(r"E:\paper2\Figures/Figures_final/fig6_userbasedEvaluation_boxplots.svg", dpi=300, bbox_inches='tight')
 
+plt.show()
+
+
+
+######################################################################################
+######################################################################################
+####### 4.4.2 (6) spead of median and 85th percentile road segment level speed #######
+######################################################################################
+#%%
+import pandas as pd
+speed_stats = pd.read_parquet(r'E:\paper2\Figures\RoadNetworkCoverage/final/Speed_TrajReleases_MedianSpeedOnEdge_AggregatedToEdge.parquet')
+speed_stats.head()
+
+#%% do not show significance results (all ***) - tested in Evaluation_RoadNetworkCoverage_Maps.py
+#%% Grouped boxplot — coloured by trajectory type, hatched by metric
+import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.patches import Patch
+
+# Groups and colours
+groups = ["t$_{m}$", "t$_{c}$", "t$_{f}$"]
+group_colors = {
+    "t$_{m}$": "#e03a3c",
+    "t$_{c}$": "#cb1f73",
+    "t$_{f}$": "#383a6b"
+}
+
+metrics = ["Median", "85th Percentile"]
+
+# Extract data
+data_median = [
+    speed_stats["mm_rep_speed_kmh_median"].dropna(),
+    speed_stats["c_rep_speed_kmh_median"].dropna(),
+    speed_stats["f_rep_speed_kmh_median"].dropna()
+]
+
+data_p85 = [
+    speed_stats["mm_rep_speed_kmh_p85"].dropna(),
+    speed_stats["c_rep_speed_kmh_p85"].dropna(),
+    speed_stats["f_rep_speed_kmh_p85"].dropna()
+]
+
+all_data = list(zip(data_median, data_p85))
+
+# Layout parameters
+width = 0.35
+spacing = 1.6
+
+fig, ax = plt.subplots(figsize=(10, 6))
+
+# ----- Panel B styling -----
+ax.set_facecolor('white')
+ax.spines['left'].set_color('black')
+ax.spines['left'].set_linewidth(1.5)
+ax.spines['bottom'].set_visible(False)
+ax.spines['top'].set_visible(False)
+ax.spines['right'].set_visible(False)
+ax.yaxis.grid(True, color='lightgrey', linestyle='--', linewidth=0.7)
+ax.xaxis.grid(False)
+
+# ----- Plot grouped boxplots -----
+for i, (group_label, (median_data, p85_data)) in enumerate(zip(groups, all_data)):
+    x_center = i * spacing
+    
+    for j, metric_data in enumerate([median_data, p85_data]):
+        pos = x_center + (j - 0.5) * width
+        
+        bplot = ax.boxplot(
+            metric_data,
+            positions=[pos],
+            widths=width,
+            patch_artist=True,
+            showfliers=False,
+            medianprops=dict(color='black', linewidth=1.8),
+            whiskerprops=dict(color='black', linewidth=1.2),
+            capprops=dict(color='black', linewidth=1.2)
+        )
+        
+        box = bplot['boxes'][0]
+        box.set_facecolor(group_colors[group_label])
+        box.set_edgecolor('black')
+        
+        # Hatch 85th percentile
+        if j == 1:
+            box.set_hatch('///')
+
+# ----- Axes formatting -----
+ax.set_xticks([i * spacing for i in range(len(groups))])
+ax.set_xticklabels(groups, fontsize=14, color='#555555')
+
+ax.set_ylabel("Speed (km/h)", fontsize=16, color='#555555')
+ax.tick_params(axis='y', labelsize=12, colors='#555555')
+
+# ----- Legend -----
+legend_elements = [
+    Patch(facecolor='white', edgecolor='black', label='Median'),
+    Patch(facecolor='white', edgecolor='black', hatch='///', label='85th Percentile')
+]
+
+ax.legend(
+    handles=legend_elements,
+    frameon=False,
+    fontsize=13,
+    loc='center left',
+    bbox_to_anchor=(1.02, 0.5)  # outside right
+)
+
+#plt.tight_layout(rect=[0, 0, 0.88, 1]) 
+plt.tight_layout()
 plt.show()
