@@ -1,8 +1,6 @@
 ######################################################################################
 ################################## syn points ########################################
 ######################################################################################
-
-
 #%% Figure 4, distribution of speed sources and median speed
 #%% look at speed sources of syn trajectories
 import geopandas as gpd
@@ -158,13 +156,14 @@ legend = ax.legend(
     bbox_to_anchor=(-0.28, 0.03),   # move it outside left
     fontsize=9
 )
-# Ensure legend text is black
+# Ensure legend text is same as ggplot style
 for text in legend.get_texts():
-    text.set_color("black")
+    text.set_color("#555555")
+
 
 plt.tight_layout()
+plt.savefig(r"E:\paper2\Figures/Figures_final/fig4DistributionOfSpeedSourceAndMedianSpedSourceSpeed.svg", dpi=300, bbox_inches='tight')
 plt.show()
-
 
 
 
@@ -190,3 +189,323 @@ print(median_dt_per_tid.dt.max())       # 9,884 --> 2 h 45 min
 
 
 ######################################################################################
+######################################################################################
+################################## user level evaluation ##############################
+######################################################################################
+#%%
+import pandas as gpd
+n_pts_trajs_u = pd.read_parquet(r"E:\paper2\Figures\dfs/InformationLoss_df.parquet")
+
+#%% (1) boxplot for information loss
+import seaborn as sns
+import matplotlib.pyplot as plt
+import numpy as np
+
+# apply ggplot style
+plt.style.use('ggplot')
+
+# melt the DataFrame to long format
+n_pts_trajs_u_melt = n_pts_trajs_u.melt(value_vars=['il_cloaked', 'il_filled'],
+                  var_name='type', value_name='il_value')
+
+fig, ax = plt.subplots(figsize=(6, 4))
+sns.boxplot(x='type', y='il_value', data=n_pts_trajs_u_melt, palette='Set2')
+
+# optional: overlay the individual points
+#sns.stripplot(x='type', y='il_value', data=n_pts_trajs_u_melt, color='black', alpha=0.3, jitter=True)
+
+# Compute quartiles for each box
+offset = 0.15
+for i, col in enumerate(['il_cloaked', 'il_filled']):
+    values = n_pts_trajs_u[col].dropna()
+    q1 = np.percentile(values, 25)
+    median = np.median(values)
+    q3 = np.percentile(values, 75)
+    min_val = values.min()
+    max_val = values.max()
+    
+    # Annotate quartiles on the plot
+    for val, pos in zip([min_val, q1, median, q3, max_val], ['Min','Q1','Median','Q3','Max']):
+        ax.text(
+            i + offset, val, f'{val:.1f}', 
+            ha='center', va='bottom', fontsize=8, color='black'
+        )
+
+plt.title('Information loss', fontsize=12)
+plt.ylabel('Information loss (%)', fontsize=10)
+plt.xlabel('Trajectory release version')
+
+# invert y-axis
+plt.gca().invert_yaxis()
+
+# rename x axis labels
+plt.xticks(
+    ticks=[0, 1],  # positions of the boxes
+    labels=['Cloaked\n 2 significant locations, 100 to 150m', 'Filled']  # new labels
+)
+
+#plt.savefig(r"E:\paper2\Figures/IL_boxplot.png", dpi=300, bbox_inches='tight')
+
+
+plt.show()
+
+
+#%% 4.3 C (III) change in total distance recorded
+length_total_u = pd.read_parquet(r'E:\paper2\Figures\dfs/totalTrajectoryLength_user.parquet')
+
+#%% get boxplot of these
+import numpy as np
+import seaborn as sns
+import matplotlib.pyplot as plt
+
+# Melted DataFrame
+length_total_u_melt = length_total_u.melt(
+    value_vars=['pct_diff_cloaked', 'pct_diff_filled'],
+    var_name='type',
+    value_name='dlength_value'
+)
+
+fig, ax = plt.subplots(figsize=(6, 4))
+sns.boxplot(
+    x='type',
+    y='dlength_value',
+    data=length_total_u_melt,
+    palette='Set2',
+    showfliers=False
+)
+
+# Get box positions (0,1,...)
+xticks = ax.get_xticks()
+columns = ['pct_diff_cloaked', 'pct_diff_filled']
+
+for i, col in enumerate(columns):
+    # Get finite values for this column
+    values = length_total_u[col][np.isfinite(length_total_u[col])]
+
+    # Compute stats
+    q1 = np.percentile(values, 25)
+    median = np.median(values)
+    q3 = np.percentile(values, 75)
+    iqr = q3 - q1
+    lower_whisker = values[values >= q1 - 1.5 * iqr].min()
+    upper_whisker = values[values <= q3 + 1.5 * iqr].max()
+
+    stats = {
+        'LW': lower_whisker,
+        'Q1': q1,
+        'Median': median,
+        'Q3': q3,
+        'UW': upper_whisker
+    }
+
+    # Annotate
+    for label, y in stats.items():
+        ax.text(
+            xticks[i],           # exact box position
+            y,
+            f'{y:.1f}',
+            ha='center',
+            va='bottom',
+            fontsize=8,
+            bbox=dict(boxstyle='round,pad=0.2', facecolor='white', alpha=0.7)
+        )
+
+# Optional: customize axes
+ax.set_title('total trajectory length by user', fontsize=12)
+ax.set_ylabel('Change in total distance recorded (%)', fontsize=10)
+ax.set_xlabel('Trajectory release version')
+
+# Custom x-tick labels
+ax.set_xticklabels([
+    'Cloaked\n2 significant locations, 100 to 150m',
+    'Filled'
+])
+
+#plt.savefig(r"E:\paper2\Figures/TrajectoryTotalLength_boxplot.png", dpi=300, bbox_inches='tight')
+
+plt.show()
+
+
+#%% ROG and MCP boxplot
+# load data
+rog_all = pd.read_csv(r"E:\paper2\Data\RadiusOfGyration_splits\rog.csv")
+mcp_u_change = pd.read_parquet(r'E:\paper2\Figures\MCP/MCP_change.parquet')
+
+# %%
+import pandas as pd
+import seaborn as sns
+import matplotlib.pyplot as plt
+from matplotlib.patches import Patch
+
+plt.style.use('ggplot')
+
+# --- Prepare data ---
+rog_melt = rog_all.melt(
+    value_vars=['pct_diff_cloaked_rog', 'pct_diff_filled_rog'],
+    var_name='type',
+    value_name='value'
+)
+rog_melt['release'] = rog_melt['type'].apply(lambda x: 'Cloaked' if 'cloaked' in x else 'Filled')
+rog_melt['metric'] = 'RoG'
+
+mcp_melt = mcp_u_change.melt(
+    value_vars=['pct_diff_cloaked_mcp', 'pct_diff_filled_mcp'],
+    var_name='type',
+    value_name='value'
+)
+mcp_melt['release'] = mcp_melt['type'].apply(lambda x: 'Cloaked' if 'cloaked' in x else 'Filled')
+mcp_melt['metric'] = 'MCP'
+
+combined = pd.concat([rog_melt[['release','metric','value']],
+                      mcp_melt[['release','metric','value']]])
+
+# --- Combined labels for plotting order ---
+combined['x_label'] = combined['metric'] + ' ' + combined['release']
+box_order = ['RoG Cloaked', 'MCP Cloaked', 'RoG Filled', 'MCP Filled']
+
+# --- Colors and hatches ---
+box_colors = {
+    'RoG Cloaked': '#cb1f73',  
+    'RoG Filled': '#383a6b',   
+    'MCP Cloaked': '#cb1f73',  
+    'MCP Filled': '#383a6b'    
+}
+box_hatches = {
+    'RoG Cloaked': '',   
+    'RoG Filled': '',    
+    'MCP Cloaked': '///',  
+    'MCP Filled': '///'
+}
+
+# --- Manual x positions for tight groups ---
+x_positions = [0, 0, 1.2, 1.2]
+width = 0.4
+
+# --- Plot ---
+fig, ax = plt.subplots(figsize=(8,5))
+
+for xpos, label in zip(x_positions, box_order):
+    data = combined.loc[combined['x_label'] == label, 'value']
+    offset = -0.2 if 'RoG' in label else 0.2
+    bplot = ax.boxplot(
+        data,
+        positions=[xpos + offset],
+        widths=width,
+        patch_artist=True,
+        showfliers=False
+    )
+    
+    patch = bplot['boxes'][0]
+    patch.set_facecolor(box_colors[label])
+    patch.set_edgecolor('black')
+    patch.set_hatch(box_hatches[label])
+    
+    for whisker in bplot['whiskers']:
+        whisker.set_color('black')
+        whisker.set_linewidth(1.2)
+    for cap in bplot['caps']:
+        cap.set_color('black')
+        cap.set_linewidth(1.2)
+    for median in bplot['medians']:
+        median.set_color('black')
+        median.set_linewidth(1.5)
+
+# --- X-axis labels ---
+ax.set_xticks([0, 1.2])
+ax.set_xticklabels(['t$_{c}$','t$_{f}$'], fontsize=14)
+
+# --- Labels and title ---
+ax.set_xlabel('Trajectory release version', fontsize=12)
+ax.set_ylabel('Change in activity space (%)', fontsize=12)
+ax.set_title('RoG and 95% MCP grouped by release', fontsize=14)
+
+# --- Simplified legend ---
+legend_patches = [
+    Patch(facecolor='white', edgecolor='black', hatch='', label='RoG'),
+    Patch(facecolor='white', edgecolor='black', hatch='///', label='MCP')
+]
+leg = ax.legend(handles=legend_patches, frameon=False,
+                fontsize=10, title_fontsize=11, loc='upper right')
+
+for text in leg.get_texts():
+    text.set_color('black')
+
+plt.tight_layout()
+plt.show()
+
+
+#%%
+
+
+#%% more classic backup
+#import pandas as pd
+#import numpy as np
+#import seaborn as sns
+#import matplotlib.pyplot as plt
+
+#plt.style.use('ggplot')
+
+# === Prepare data ===
+
+# Melt ROG
+#rog_melt = rog_all.melt(
+#    value_vars=['pct_diff_cloaked_rog', 'pct_diff_filled_rog'],
+#    var_name='type',
+#    value_name='value'
+#)
+
+#rog_melt['release'] = rog_melt['type'].apply(lambda x: 'Cloaked' if 'cloaked' in x else 'Filled')
+#rog_melt['metric'] = 'RoG'
+
+# Melt MCP
+#mcp_melt = mcp_u_change.melt(
+#    value_vars=['pct_diff_cloaked_mcp', 'pct_diff_filled_mcp'],
+#    var_name='type',
+#    value_name='value'
+#)
+
+#mcp_melt['release'] = mcp_melt['type'].apply(lambda x: 'Cloaked' if 'cloaked' in x else 'Filled')
+#mcp_melt['metric'] = 'MCP'
+
+# Combine into one DataFrame
+#combined = pd.concat([rog_melt[['release','metric','value']], 
+#                      mcp_melt[['release','metric','value']]])
+
+# Optional: set order for nicer plotting
+#release_order = ['Cloaked', 'Filled']
+#metric_order = ['RoG','MCP']
+
+# === Plot grouped boxplot ===
+#fig, ax = plt.subplots(figsize=(8, 5))
+
+#sns.boxplot(
+#    x='release',
+#    y='value',
+#    hue='metric',
+#    data=combined,
+#    palette={'RoG':'#383a6b', 'MCP':'dimgray'},
+#    showfliers=False
+#)
+
+# Optional: labels and title
+#ax.set_xlabel('Trajectory release version')
+#ax.set_ylabel('Change in activity space (%)')
+#ax.set_title('RoG and 95% MCP grouped by release')
+
+# Adjust legend
+#legend = ax.legend(
+    #title='Activity Space Measure',
+#    frameon=False,
+#    fontsize=9,
+#    title_fontsize=10,
+#    loc='upper right'
+#)
+#for text in legend.get_texts():
+#    text.set_color("#555555")
+#legend.get_title().set_color("#555555")
+
+#ax.set_xticklabels(['t$_{c}$', 't$_{f}$'], fontsize=14)
+
+#plt.tight_layout()
+#plt.show()
+
