@@ -19,6 +19,24 @@ print(len(akl_traj), "rows loaded") #13,538,034 --> 80% would be 10,830,427.2
 akl_traj.uid.nunique() #99
 
 #%% compare to map-matched
+mapmatched_gdf = gpd.read_parquet(r'E:\paper2\Figures\RoadNetworkCoverage/final/mapmatchedTraj_roadSegments_finalOSMID.parquet')
+cloaked_gdf = gpd.read_parquet(r'E:\paper2\Figures\RoadNetworkCoverage/final/cloakedTraj_roadSegments_finalOSMID.parquet')
+filled_gdf = gpd.read_parquet(r'E:\paper2\Figures\RoadNetworkCoverage/final/finalTraj_roadSegments_finalOSMID.parquet')
+gdf = gpd.read_parquet(r"e:\paper2\Data\shortestpath_output\syntheticTrajPoints\filled_origPointId.parquet")
+
+#%%
+print(len(mapmatched_gdf)) #10492487
+print(len(cloaked_gdf)) #6660294
+print(len(filled_gdf))#7218135
+print(len(gdf)) #7334941
+
+
+#%%
+print(mapmatched_gdf.datetime_loc_tz.min()) #2019-01-01 12:08:21+00:00
+print(mapmatched_gdf.datetime_loc_tz.max()) #2020-11-30 23:59:55+00:00
+
+
+
 
 ######################################################################################
 ################################## syn points ########################################
@@ -95,11 +113,11 @@ summary = (
 
 #%%
 def fmt_pct(p):
-    if round(p, 1) > 0:
+    if round(p, 1) >= 0.1:
         return f"{p:.1f}%"
     else:
-        # show enough decimals to make it visible
-        return f"{p:.3f}%".rstrip("0").rstrip(".")# + "%"
+        return "<0.1%"
+    
 import matplotlib.pyplot as plt
 
 with plt.style.context('ggplot'):  # use ggplot style locally
@@ -538,6 +556,8 @@ plt.show()
 
 
 #%% bocpxlots on one panel
+# relies on parameters/df set before, i.e. combined
+
 # ---------------- Panel with aligned baselines ----------------
 fig, axs = plt.subplots(1, 3, figsize=(18,5), sharey=False)
 
@@ -547,7 +567,7 @@ box_colors = ['#cb1f73', '#383a6b']
 width = 0.4
 letter_labels = ['A','B','C']
 
-x_positions = [0, 1.2]  # consistent spacing for all plots
+x_positions = [0, 0.7]  # consistent spacing for all plots
 
 # ---------------- Plot A ----------------
 ax = axs[0]
@@ -634,7 +654,28 @@ ax.set_title(f'{letter_labels[2]}', loc='left', fontsize=16, fontweight='bold')
 axs[0].set_ylim(30, -110)   # Plot A
 axs[1].set_ylim(-30, 110)   # Plot B
 
-plt.tight_layout()
+
+from matplotlib.patches import Patch
+
+# Color legend (t_c vs t_f)
+color_legend = [
+    Patch(facecolor=box_colors[0], edgecolor='black', label='Cloaked trajectories (t$_{ c}$)'),
+    Patch(facecolor=box_colors[1], edgecolor='black', label='Filled trajectories (t$_{ f}$)')
+]
+
+fig.legend(
+    handles=color_legend,
+    loc='lower center',
+    ncol=2,
+    frameon=False,
+    fontsize=16,
+    bbox_to_anchor=(0.5, -0.05)
+)
+
+
+
+plt.tight_layout(rect=[0, 0.05, 1, 1])
+#plt.tight_layout()
 plt.savefig(r"E:\paper2\Figures/Figures_final/fig6_userbasedEvaluation_boxplots.svg", dpi=300, bbox_inches='tight')
 
 plt.show()
@@ -731,18 +772,52 @@ ax.set_ylabel("Speed (km/h)", fontsize=16, color='#555555')
 ax.tick_params(axis='y', labelsize=12, colors='#555555')
 
 # ----- Legend -----
-legend_elements = [
-    Patch(facecolor='white', edgecolor='black', label='Median'),
-    Patch(facecolor='white', edgecolor='black', hatch='///', label='85th Percentile')
-]
+#legend_elements = [
+#    Patch(facecolor='white', edgecolor='black', label='Median'),
+#    Patch(facecolor='white', edgecolor='black', hatch='///', label='85th Percentile')
+#]
 
-ax.legend(
-    handles=legend_elements,
-    frameon=False,
+#ax.legend(
+#    handles=legend_elements,
+#    frameon=False,
+#    fontsize=13,
+#    loc='center left',
+#    bbox_to_anchor=(1.02, 0.5)  # outside right
+#)
+
+from matplotlib.patches import Patch
+
+# ----- Define legend items -----
+legend_items = []
+
+# Section 1: Speed statistic
+legend_items.append(Patch(facecolor='none', edgecolor='none', label='Speed metric'))
+legend_items.append(Patch(facecolor='white', edgecolor='black', label='Median'))
+legend_items.append(Patch(facecolor='white', edgecolor='black', hatch='///', label='85th Percentile'))
+
+# Section 2: Trajectory type
+legend_items.append(Patch(facecolor='none', edgecolor='none', label='\nTrajectory release'))
+legend_items.append(Patch(facecolor=group_colors["t$_{m}$"], edgecolor='black', label='Map-matched ($t_{m}$)'))
+legend_items.append(Patch(facecolor=group_colors["t$_{c}$"], edgecolor='black', label='Cloaked ($t_{c}$)'))
+legend_items.append(Patch(facecolor=group_colors["t$_{f}$"], edgecolor='black', label='Filled ($t_{f}$)'))
+
+# ----- Add unified legend -----
+leg = ax.legend(
+    handles=legend_items,
     fontsize=13,
     loc='center left',
-    bbox_to_anchor=(1.02, 0.5)  # outside right
+    bbox_to_anchor=(1.02, 0.5),  
+    frameon=False,
+    handlelength=1.5,
+    handleheight=1.2,
+    labelspacing=0.5,
+    borderaxespad=0
 )
+
+# ----- Make the section titles bold explicitly -----
+leg.get_texts()[0].set_fontweight('bold')  # Speed statistic
+leg.get_texts()[3].set_fontweight('bold')  # Trajectory type
+
 
 #plt.tight_layout(rect=[0, 0, 0.88, 1]) 
 plt.tight_layout()
@@ -837,108 +912,8 @@ for col in speed_cols:
 
 percent_df = pd.DataFrame(percent_data)
 
-# --- Plot grouped stacked bars ---
-fig, ax = plt.subplots(figsize=(14,6))
-bar_width = 0.25
-gap_between_periods = 0.2
-
-# Compute x positions and labels
-all_positions = []
-all_labels = []
-for j, tp in enumerate(time_periods):
-    base = j * (len(speed_cols) * bar_width + gap_between_periods)
-    for i, col in enumerate(speed_cols):
-        pos = base + i * bar_width
-        all_positions.append(pos)
-        all_labels.append(col_labels[col])
-
-# Draw bars
-for i, col in enumerate(speed_cols):
-    left = [j * (len(speed_cols) * bar_width + gap_between_periods) + i * bar_width for j in range(len(time_periods))]
-    bottom = [0]*len(time_periods)
-    
-    for cls in stack_order:
-        heights = percent_df[(percent_df['speed_type']==col) & (percent_df['speed_class']==cls)]['percent'].values
-        ax.bar(
-            left,
-            heights,
-            bar_width,
-            bottom=bottom,
-            color=colors[cls],
-            edgecolor='white',
-            linewidth=0.8
-        )
-        bottom = [b + h for b, h in zip(bottom, heights)]
-
-# X-axis labels (tm, tc, tf)
-ax.set_xticks(all_positions)
-ax.set_xticklabels(all_labels)
-
-# Add top-level labels for time periods
-for j, tp in enumerate(time_periods):
-    base = j * (len(speed_cols) * bar_width + gap_between_periods)
-    mid = base + (len(speed_cols)-1)/2 * bar_width
-    ax.text(
-        mid,
-        1.02,  # slightly above 100%
-        tp,
-        ha='center',
-        va='bottom',
-        transform=ax.get_xaxis_transform(),
-        fontsize=16,
-        fontweight='bold'
-    )
-
-# --- Y-axis formatting ---
-ax.yaxis.set_major_formatter(PercentFormatter(1.0))
-ax.set_ylabel('Percentage of trajectory points')
-
-# Remove grey background
-ax.set_facecolor('white')
-
-# Horizontal dotted lines like boxplot style
-ax.yaxis.grid(True, linestyle=':', color='grey', linewidth=0.8, alpha=0.5)
-
-# Show only left spine as y-axis line
-ax.spines['left'].set_visible(True)
-ax.spines['left'].set_linewidth(1.5)
-ax.spines['left'].set_color('black')
-ax.spines['top'].set_visible(False)
-ax.spines['right'].set_visible(False)
-ax.spines['bottom'].set_visible(False)
-
-# --- Legend underneath with numeric ranges ---
-numeric_labels = [
-    '0 to 5',      # walking
-    '>5 to 20',     # Low-speed
-    '>20 to 40',    # Mid-speed 1
-    '>40 to 60',    # Mid-speed 2
-    '>60 to 80',    # High-speed 1
-    '>80 to 150'    # High-speed 2
-]
-
-legend_handles = [plt.Rectangle((0,0),1,1,color=colors[cls]) for cls in stack_order]
-ax.legend(
-    legend_handles,
-    numeric_labels,
-    title='Speed (km/h)',
-    loc='upper center',
-    bbox_to_anchor=(0.5, -0.15),
-    ncol=len(stack_order),
-    frameon=False
-)
-
-plt.tight_layout()
-plt.savefig(r"E:\paper2\Figures/Figures_final/fig7_MedianSpeedUserTimeOfDay_stackedBars.svg", dpi=300, bbox_inches='tight')
-plt.show()
-
 
 #%% update the bar chart with matching speed classes from analysis later on
-
-speed_class.head()
-# mm_median_speed, c_median_speed, f_median_speed
-
-#%%
 import pandas as pd
 
 # Define your new bins and labels
@@ -1110,19 +1085,41 @@ ax.spines['bottom'].set_visible(False)
 numeric_labels = stack_order  # already numeric bins
 legend_handles = [plt.Rectangle((0,0),1,1,color=colors[cls]) for cls in stack_order]
 
-ax.legend(
+leg = ax.legend(
     legend_handles,
     numeric_labels,
     title='Speed (km/h)',
     loc='center left',
-    bbox_to_anchor=(1.02, 0.5),  # right of axes, centered vertically
+    bbox_to_anchor=(1.02, 0.65),  # right of axes, centered vertically
     ncol=1,
     frameon=False
 )
+leg.get_title().set_fontweight('bold')
+
+# --- Add explanatory lines under the legend ---
+fig.text(
+    0.84,  # x-position in figure coordinates
+    0.29,  # y-position in figure coordinates
+    "Trajectory release",
+    ha='left',
+    va='top',
+    fontsize=16,
+    weight='bold'   
+)
+fig.text(
+    0.84,  
+    0.25,  
+    "Map-matched (t$_{m}$)\n"
+    "Cloaked (t$_{c}$)\n"
+    "Filled (t$_{f}$)",
+    ha='left',
+    va='top',
+    fontsize=16,
+    weight='normal'
+)
 
 plt.tight_layout()
-plt.savefig(r"E:\paper2\Figures/Figures_final/fig7_MedianSpeedUserTimeOfDay_stackedBars_v2.svg",
-            dpi=300, bbox_inches='tight')
+plt.savefig(r"E:\paper2\Figures/Figures_final/fig7_MedianSpeedUserTimeOfDay_stackedBars_v2.svg", dpi=300, bbox_inches='tight')
 plt.show()
 
 
@@ -1276,9 +1273,33 @@ ax.spines['bottom'].set_visible(False)
 ax.yaxis.grid(True, linestyle=':', color='grey', alpha=0.5, linewidth=0.8)
 ax.set_axisbelow(True)  # ensures grid is below bars
 
+
+from matplotlib.patches import Patch
+# Dummy patch for the title
+title_patch = Patch(facecolor='white', edgecolor='white', alpha=0, label='Trajectory release')
+# Patches for each method
+method_patches = [
+    Patch(facecolor=colors["t$_{m}$"], edgecolor='black', label='map-matched (t$_{m}$)'),
+    Patch(facecolor=colors["t$_{c}$"], edgecolor='black', label='cloaked (t$_{c}$)'),
+    Patch(facecolor=colors["t$_{f}$"], edgecolor='black', label='filled (t$_{f}$)')
+]
+# Combine into one list
+legend_handles = [title_patch] + method_patches
+# Add horizontal legend under the plot
+leg = ax.legend(
+    handles=legend_handles,
+    loc='upper center',
+    bbox_to_anchor=(0.41, -0.15),  # adjust vertical position
+    ncol=4,                        # one for title + 3 methods
+    frameon=False,
+    fontsize=14,
+    columnspacing=0.8 
+)
+# Make the first entry (title) bold
+leg.get_texts()[0].set_fontweight('bold')
+
 plt.tight_layout()
-plt.savefig(r"E:\paper2\Figures/Figures_final/fig11_speedingincidents4kmh_allAkl.svg",
-            dpi=300, bbox_inches='tight')
+plt.savefig(r"E:\paper2\Figures/Figures_final/fig11_speedingincidents4kmh_allAkl.svg", dpi=300, bbox_inches='tight')
 plt.show()
 
 
@@ -1382,7 +1403,6 @@ for (label_a, label_b), (col1, col2) in zip(pairs, cols_median_pairs):
 print("\nBonferroni corrected p-values for p85:")
 for pair, p in zip(pairs, p_values):
     print(f"{pair}: corrected p = {min(p * 3, 1):.6f}")
-
 
 
 
@@ -1576,7 +1596,6 @@ gdf = osm_roads_akl.merge(n_trajPts_edge, on='osm_id', how="left")
 
 
 #%% jenks
-# %%
 import geopandas as gpd
 import matplotlib.pyplot as plt
 import matplotlib as mpl
@@ -1665,6 +1684,7 @@ plt.show()
 
 #%% maps on top of each other
 # %%
+# %%
 import geopandas as gpd
 import matplotlib.pyplot as plt
 import numpy as np
@@ -1676,7 +1696,11 @@ from matplotlib.patches import Patch
 # Columns and titles
 # ----------------------------
 cols = ["n_mapmatched", "n_cloaked", "n_filled"]
-titles = ["(A) t$_{m}$", "(B) t$_{c}$", "(C) t$_{f}$"]
+titles = [
+    "A Map-matched trajectories (t$_{m}$)",
+    "B Cloaked trajectories (t$_{c}$)",
+    "C Filled trajectories (t$_{f}$)"
+]
 
 n_bins = 5
 cmap = plt.get_cmap("YlOrRd")  # yellow → orange → red
@@ -1692,17 +1716,17 @@ valid = all_values[(all_values > 0) & all_values.notna()]
 jenks = mapclassify.NaturalBreaks(valid, k=n_bins)
 bins = np.concatenate(([valid.min()], jenks.bins))
 
-# Colors for bins (skip very light yellow)
+# Colors for bins
 colors_list = [cmap(0.2 + 0.8 * j / n_bins) for j in range(n_bins)]
 
 # ----------------------------
 # FIGURE (vertical maps, side legend)
 # ----------------------------
-fig = plt.figure(figsize=(10, 12))  # taller and wider to fit legend
-gs = fig.add_gridspec(3, 2, width_ratios=[1, 0.2], hspace=0.1, wspace=0.05)
+fig = plt.figure(figsize=(10, 12))  # taller to fit legend
+gs = fig.add_gridspec(3, 2, width_ratios=[1, 0.2], hspace=0.05, wspace=0.05)
 
 for i, (col, title) in enumerate(zip(cols, titles)):
-    ax = fig.add_subplot(gs[i, 0])  # left column
+    ax = fig.add_subplot(gs[i, 0])
     values = gdf[col].astype(float)
 
     # Default all NaN
@@ -1718,15 +1742,28 @@ for i, (col, title) in enumerate(zip(cols, titles)):
     bin_ids = np.clip(bin_ids, 0, n_bins - 1)
     color_series.loc[mask_valid] = [colors_list[j] for j in bin_ids]
 
-    # Plot
+    # Plot map
     gdf.plot(
         color=color_series,
         edgecolor='black',
         linewidth=0.3,
         ax=ax
     )
-    ax.set_title(title, loc='left', pad=5, fontweight='bold',  fontsize=16)
     ax.set_axis_off()
+
+    # Add title above the map using axes fraction (independent of axes size)
+    ax.text(
+        0.04,          # left
+        1,             # slightly above axes top
+        title,
+        ha='left',
+        va='bottom',
+        fontweight='bold',
+        fontsize=16,
+        transform=ax.transAxes
+    )
+
+
 
 # ----------------------------
 # LEGEND (right side)
@@ -1740,10 +1777,8 @@ for i in range(n_bins):
     label = f"{int(bins[i])} – {int(bins[i+1])}"
     handles.append(Patch(facecolor=colors_list[i], edgecolor='none', label=label))
 
-from matplotlib.patches import Patch
-
-# Create a "title" patch (invisible)
-title_patch = Patch(facecolor='none', edgecolor='none', label='Points on road')
+# Create a "title" patch (invisible) for legend title
+title_patch = Patch(facecolor='none', edgecolor='none', label='Number of points\non road')
 
 # Legend handles with title first
 all_handles = [title_patch] + handles
@@ -1758,14 +1793,267 @@ leg = ax_legend.legend(
     frameon=False,
     handlelength=1,    # length of color boxes
     handletextpad=0.5, # space between box and text
-    labelspacing=1.2,   # vertical spacing
-    fontsize=12 
+    labelspacing=1.2,  # vertical spacing
+    fontsize=12
 )
 
+# Make first entry (title) bold
+leg.get_texts()[0].set_fontweight('bold')
+
 plt.tight_layout()
-plt.savefig(r"E:\paper2\Figures/Figures_final/fig8_roadnetworkCogerage_pointsOnRoads.svg",
-            dpi=300, bbox_inches='tight')
+plt.savefig(r"E:\paper2\Figures/Figures_final/fig8_roadnetworkCogerage_pointsOnRoads.svg", dpi=300, bbox_inches='tight')
 plt.show()
+
+
+#%% updated legend
+# %%
+import geopandas as gpd
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from matplotlib.patches import Patch
+
+# ----------------------------
+# Columns and titles
+# ----------------------------
+cols = ["n_mapmatched", "n_cloaked", "n_filled"]
+titles = [
+    "A Map-matched trajectories (t$_{m}$)",
+    "B Cloaked trajectories (t$_{c}$)",
+    "C Filled trajectories (t$_{f}$)"
+]
+
+# ----------------------------
+# Classification
+# ----------------------------
+n_bins = 4  # number of bins
+cmap = plt.get_cmap("YlOrRd")  # yellow → orange → red
+nan_color = "#eeeeee"   # light grey for NaN
+zero_color = "#999999"  # darker grey for zero
+
+custom_bins = [0, 500, 1500, 5000, 15000, np.inf]  # last bin is >15000
+bin_labels = [
+    '1 – 500',
+    '>500 – 1500',
+    '>1500 – 5000',
+    '>5000 – 15000',
+    '>15000'
+]
+
+colors_list = [cmap(0.2 + 0.8 * j / (len(bin_labels)-1)) for j in range(len(bin_labels))]
+
+# ----------------------------
+# FIGURE (vertical maps, side legend)
+# ----------------------------
+fig = plt.figure(figsize=(10, 12))  # taller to fit legend
+gs = fig.add_gridspec(3, 2, width_ratios=[1, 0.2], hspace=0.05, wspace=0.05)
+
+for i, (col, title) in enumerate(zip(cols, titles)):
+    ax = fig.add_subplot(gs[i, 0])
+    values = gdf[col].astype(float)
+
+    # Default all NaN
+    color_series = pd.Series(nan_color, index=gdf.index)
+
+    # Zero values
+    mask_zero = values == 0
+    color_series.loc[mask_zero] = zero_color
+
+    # Positive values → custom bins
+    mask_valid = values > 0
+    bin_ids = np.digitize(values[mask_valid], bins=custom_bins, right=True) - 1
+    bin_ids = np.clip(bin_ids, 0, len(bin_labels) - 1)
+    color_series.loc[mask_valid] = [colors_list[j] for j in bin_ids]
+
+    # Plot map
+    gdf.plot(
+        color=color_series,
+        edgecolor='black',
+        linewidth=0.3,
+        ax=ax
+    )
+    ax.set_axis_off()
+
+    # Add centered title above the map
+    ax.text(
+        0.03,            # center
+        1,        # slightly above axes top
+        title,
+        ha='center',    # horizontally center
+        va='bottom',
+        fontweight='bold',
+        fontsize=16,
+        transform=ax.transAxes
+    )
+
+# ----------------------------
+# LEGEND (right side)
+# ----------------------------
+handles = [
+    Patch(facecolor=nan_color, edgecolor='none', label='No data'),
+    Patch(facecolor=zero_color, edgecolor='none', label='Zero')
+]
+
+for i, label in enumerate(bin_labels):
+    handles.append(Patch(facecolor=colors_list[i], edgecolor='none', label=label))
+
+# Invisible "title" patch for legend
+title_patch = Patch(facecolor='none', edgecolor='none', label='Number of points\non road')
+all_handles = [title_patch] + handles
+
+# Side legend
+ax_legend = fig.add_subplot(gs[:, 1])
+ax_legend.axis('off')
+
+leg = ax_legend.legend(
+    handles=all_handles,
+    loc='upper left',
+    frameon=False,
+    handlelength=1,    # length of color boxes
+    handletextpad=0.5, # space between box and text
+    labelspacing=1.2,  # vertical spacing
+    fontsize=12
+)
+
+# Make first entry (title) bold
+leg.get_texts()[0].set_fontweight('bold')
+
+plt.tight_layout()
+#plt.savefig(r"E:\paper2\Figures/Figures_final/fig8_roadnetworkCogerage_pointsOnRoads_custombins.svg", dpi=300, bbox_inches='tight')
+plt.show()
+
+
+
+
+#%% bottom legend
+import geopandas as gpd
+import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.patches import Patch
+
+# ----------------------------
+# Columns and titles
+# ----------------------------
+cols = ["n_mapmatched", "n_cloaked", "n_filled"]
+titles = [
+    "A Map-matched trajectories (t$_{m}$)",
+    "B Cloaked trajectories (t$_{c}$)",
+    "C Filled trajectories (t$_{f}$)"
+]
+
+# ----------------------------
+# Colors and special cases
+# ----------------------------
+cmap = plt.get_cmap("YlOrRd")
+nan_color = "#eeeeee"
+zero_color = "#999999"
+
+# ----------------------------
+# Custom classification
+# ----------------------------
+custom_bins = [0, 500, 1500, 5000, 15000, np.inf]
+bin_labels = [
+    '1 – 500',
+    '>500 – 1500',
+    '>1500 – 5000',
+    '>5000 – 15000',
+    '>15000'
+]
+
+colors_list = [cmap(0.2 + 0.8 * j / (len(bin_labels)-1)) for j in range(len(bin_labels))]
+
+# ----------------------------
+# Figure setup
+# ----------------------------
+fig, axs = plt.subplots(3, 1, figsize=(10, 14))
+plt.subplots_adjust(hspace=0.05)
+
+for i, (col, title) in enumerate(zip(cols, titles)):
+    ax = axs[i]
+    values = gdf[col].astype(float)
+
+    color_series = pd.Series(nan_color, index=gdf.index)
+    mask_zero = values == 0
+    color_series.loc[mask_zero] = zero_color
+
+    mask_valid = values > 0
+    bin_ids = np.digitize(values[mask_valid], custom_bins, right=True) - 1
+    bin_ids = np.clip(bin_ids, 0, len(colors_list)-1)
+    color_series.loc[mask_valid] = [colors_list[j] for j in bin_ids]
+
+    gdf.plot(
+        color=color_series,
+        edgecolor='black',
+        linewidth=0.3,
+        ax=ax
+    )
+    ax.set_axis_off()
+    ax.text(
+        0.5, 1.02,
+        title,
+        ha='center',
+        va='bottom',
+        fontweight='bold',
+        fontsize=16,
+        transform=ax.transAxes
+    )
+
+# ----------------------------
+# Create legend handles
+# ----------------------------
+
+# Top row: include legend title as first patch (transparent)
+title_patch = Patch(facecolor='none', edgecolor='none', label='Number of points on road')
+
+top_handles = [
+    title_patch,
+    Patch(facecolor=nan_color, edgecolor='black', label='No data'),
+    Patch(facecolor=zero_color, edgecolor='black', label='Zero')
+]
+
+bottom_handles = [Patch(facecolor=color, edgecolor='black', label=label) 
+                  for color, label in zip(colors_list, bin_labels)]
+
+# ----------------------------
+# Top row legend (with title)
+# ----------------------------
+leg_top = fig.legend(
+    handles=top_handles,
+    loc='lower center',
+    ncol=len(top_handles),
+    frameon=False,
+    fontsize=12,
+    handlelength=1.2,
+    handletextpad=0.8,
+    bbox_to_anchor=(0.5, -0.01)
+)
+
+# Make the first entry (title) bold
+leg_top.get_texts()[0].set_fontweight('bold')
+
+# ----------------------------
+# Bottom row legend (numeric bins)
+# ----------------------------
+fig.legend(
+    handles=bottom_handles,
+    loc='lower center',
+    ncol=len(bottom_handles),
+    frameon=False,
+    fontsize=12,
+    handlelength=1.2,
+    bbox_to_anchor=(0.5, -0.03)
+)
+plt.tight_layout()
+plt.savefig(r"E:\paper2\Figures/Figures_final/fig8_roadnetworkCogerage_pointsOnRoads_custombins.svg", dpi=300, bbox_inches='tight')
+plt.show()
+
+
+
+
+
+
+
+
 
 #%%
 cols = ["n_mapmatched", "n_cloaked", "n_filled"]
@@ -1779,6 +2067,7 @@ for col in cols:
     print(f"  Mean: {data.mean():.2f}")
     print(f"  Std: {data.std():.2f}")
     print()
+
 
 #%%
 gdf["n_mapmatched_rank"] = gdf["n_mapmatched"].rank(method="min")
@@ -2711,3 +3000,129 @@ plt.savefig(
         bbox_inches='tight'
     )
 plt.show()
+
+
+###########################################################
+##########################################################
+###########################################################
+#%% update on speed stats
+#%% (vi) CHANGES IN SPEED ON ROAD NETWORK
+# get median speed per road segment
+import geopandas as gpd
+import pandas as pd
+
+mapmatched_gdf = gpd.read_parquet(r'E:\paper2\Figures\RoadNetworkCoverage/final/mapmatchedTraj_roadSegments_finalOSMID.parquet')
+cloaked_gdf = gpd.read_parquet(r'E:\paper2\Figures\RoadNetworkCoverage/final/cloakedTraj_roadSegments_finalOSMID.parquet')
+filled_gdf = gpd.read_parquet(r'E:\paper2\Figures\RoadNetworkCoverage/final/finalTraj_roadSegments_finalOSMID.parquet')
+
+#calculate median speed by road segment
+mm_speed_stats = mapmatched_gdf.groupby("osmid_final")["speed_kmh"].agg(
+    mm_median_speed_kmh="median",
+    mm_mean_speed_kmh="mean",
+    mm_max_speed_kmh="max",
+    mm_std_speed_kmh="std",
+    n_mapmatched="count"
+).reset_index()
+
+
+c_speed_stats = cloaked_gdf.groupby("osmid_final")["speed_kmh"].agg(
+    c_median_speed_kmh="median",
+    c_mean_speed_kmh="mean",
+    c_max_speed_kmh="max",
+    c_std_speed_kmh="std",
+    n_cloaked="count"
+).reset_index()
+
+
+filled_gdf['speed_kmh'] = filled_gdf['filled_speed_kmh'].copy()
+f_speed_stats = filled_gdf.groupby("osmid_final")["speed_kmh"].agg(
+    f_median_speed_kmh="median",
+    f_mean_speed_kmh="mean",
+    f_max_speed_kmh="max",
+    f_std_speed_kmh="std",
+    n_filled="count"
+).reset_index()
+
+
+speed_stats = mm_speed_stats.merge(c_speed_stats, on='osmid_final', how='left') # left because we only want osmids that had speed originally
+speed_stats = speed_stats.merge(f_speed_stats, on='osmid_final', how='left')
+speed_stats.head()
+
+# %%
+import pandas as pd
+
+# Copy differences
+speed_stats["diff_c_mm"] = speed_stats["c_median_speed_kmh"] - speed_stats["mm_median_speed_kmh"]
+speed_stats["diff_f_mm"] = speed_stats["f_median_speed_kmh"] - speed_stats["mm_median_speed_kmh"]
+diff = speed_stats["diff_f_mm"].copy()
+
+# Define categories
+conditions = [
+    diff > 0,   # higher
+    diff < 0,   # lower
+    diff == 0   # unchanged
+]
+choices = ["Higher", "Lower", "Unchanged"]
+
+categories = pd.Series(pd.NA, index=diff.index)
+for cond, choice in zip(conditions, choices):
+    categories.loc[cond] = choice
+
+# Create summary table
+summary_table = pd.DataFrame({
+    "Category": choices,
+    "Count": [ (categories == c).sum() for c in choices ]
+})
+
+# Fraction
+summary_table["Fraction (%)"] = (summary_table["Count"] / len(diff) * 100).round(1)
+
+# Median change in km/h
+summary_table["Median Change (km/h)"] = [
+    diff[categories == c].median() for c in choices
+]
+
+print(summary_table)
+
+#
+#    Category  Count  Fraction (%)  Median Change (km/h)
+#0     Higher  24819          36.2          1.433640e-02
+#1      Lower  20270          29.6         -8.196306e-10
+#2  Unchanged  23077          33.7          0.000000e+00
+
+#%%
+import pandas as pd
+import numpy as np
+
+# We'll use the filled vs map-matched median speeds
+df = speed_stats.copy()
+
+# drop rows where mm_median_speed_kmh is 0 to avoid division by zero
+df = df[df["mm_median_speed_kmh"] > 0].copy()
+
+# calculate percent change
+df["pct_change_f_mm"] = (df["f_median_speed_kmh"] - df["mm_median_speed_kmh"]) / df["mm_median_speed_kmh"] * 100
+
+# categorize
+def categorize(change):
+    if change > 0:
+        return "Higher"
+    elif change < 0:
+        return "Lower"
+    else:
+        return "Unchanged"
+
+df["category"] = df["pct_change_f_mm"].apply(categorize)
+
+# summarize
+summary = df.groupby("category").agg(
+    Count=("category", "size"),
+    Fraction_Percent=("category", lambda x: 100 * len(x) / len(df)),
+    Median_Change_pct=("pct_change_f_mm", "median")
+).reset_index()
+
+print(summary)
+#    category  Count  Fraction_Percent  Median_Change_pct
+#0     Higher  24412         38.360125       4.977871e-02
+#1      Lower  20270         31.851538      -9.188522e-09
+#2  Unchanged  18957         29.788337       0.000000e+00
