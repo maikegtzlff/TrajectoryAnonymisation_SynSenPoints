@@ -2238,7 +2238,6 @@ speeding_prop_osm.head()
 
 
 #%% would be cleaner to export the speeding_prop_osm df
-
 ##################################################################
 #%%
 fb_school_poly = gpd.read_parquet(r"\\tsclient\R\Paper2_LinkingTrajectories\Data\extraData\osm_school_amenity\Schools_FreemansBay_Poly.parquet")
@@ -2696,12 +2695,16 @@ plt.show()
 #%%  combine those 5 maps into one
 # need some more settlings from above
 color_map = {False: 'grey', True: '#de2d26'}
+
 legend_labels_speed = {
     30: "30 km/h ➜ 90% survival chance",
     50: "50 km/h ➜ 20% survival chance"
 }
 
-# %%
+
+
+
+# %% Fig 12
 import matplotlib.pyplot as plt
 from mpl_toolkits.axes_grid1.inset_locator import inset_axes
 import matplotlib.patheffects as pe
@@ -2999,6 +3002,672 @@ plt.savefig(
         dpi=300,
         bbox_inches='tight'
     )
+plt.show()
+
+
+
+#%% updated FIg 12 (and fig based on median speed for appendix)
+#%%  combine those 5 maps into one
+# =========================================================
+# Imports
+# =========================================================
+import matplotlib.pyplot as plt
+import matplotlib.patches as mpatches
+import matplotlib.patheffects as pe
+import matplotlib.gridspec as gridspec
+import numpy as np
+import pandas as pd
+import jenkspy
+import math
+import re
+
+
+# =========================================================
+# Basic Settings
+# =========================================================
+highlight_streets = ['Hobson Street', 'Franklin Road', 'Nelson Street']
+speed_limits = sorted(roads_plot['maxspeed'].dropna().unique())
+
+cmap = plt.get_cmap("YlOrRd")
+speed_limits_sorted = sorted(speed_limits)
+colors_speed = cmap(np.linspace(0.2, 0.9, len(speed_limits_sorted)))
+color_lookup = dict(zip(speed_limits_sorted, colors_speed))
+
+legend_labels_speed = {
+    30: "30 km/h ➜ 90% survival chance",
+    50: "50 km/h ➜ 20% survival chance"
+}
+
+color_map = {False: 'grey', True: '#de2d26'}
+nan_color = '#d3d3d3'
+
+
+# =========================================================
+# Jenks Classification for % Speeding
+# =========================================================
+all_vals = pd.concat([
+    roads_plot['mm_speeding_pct'].dropna(),
+    roads_plot['f_speeding_pct'].dropna()
+]).to_numpy()
+
+n_classes = 7
+jenks_breaks = jenkspy.jenks_breaks(all_vals, n_classes)
+intervals = pd.IntervalIndex.from_breaks(jenks_breaks, closed='right')
+
+colors_map_pct = plt.cm.viridis_r(np.linspace(0, 1, len(intervals)))
+bin_colors = dict(zip(intervals, colors_map_pct))
+bin_colors_str = {str(k): v for k, v in bin_colors.items()}
+
+
+# =========================================================
+# Road Data Preparation
+# =========================================================
+roads = osm_roads_fbCatchment_speeds.copy()
+roads['maxspeed'] = roads['maxspeed'].apply(lambda x: int(x) if not np.isnan(x) else np.nan)
+roads['maxspeed'] = roads['maxspeed'].astype('category')
+roads['maxspeed'] = roads['maxspeed'].cat.set_categories(
+    sorted(roads['maxspeed'].dropna().unique()),
+    ordered=True
+)
+
+roads_mm = roads[roads['mm_p85_over_maxspeed'].notna()]
+roads_f  = roads[roads['f_p85_over_maxspeed'].notna()]
+
+roads_plot = speeding_prop_osm.copy()
+roads_plot = roads_plot[roads_plot['maxspeed'].notna()]
+
+
+# =========================================================
+# Figure Layout
+# =========================================================
+fig = plt.figure(figsize=(22, 30))
+
+gs = gridspec.GridSpec(
+    3, 2,
+    height_ratios=[1, 1, 1],
+    figure=fig,
+    hspace=0.28,
+    wspace=0.02
+)
+
+
+# =========================================================
+# Helper: Street Annotation Function
+# =========================================================
+def annotate_streets(ax, gdf):
+    highlight = gdf[gdf['name'].isin(highlight_streets)]
+    highlight_merged = highlight.dissolve(by='name')
+
+    for name, row in highlight_merged.iterrows():
+        geom = row.geometry
+        line = list(geom.geoms)[0] if geom.geom_type == 'MultiLineString' else geom
+        midpoint = line.interpolate(0.5, normalized=True)
+
+        start, end = line.coords[0], line.coords[-1]
+        angle = math.degrees(math.atan2(end[1] - start[1],
+                                        end[0] - start[0]))
+
+        if angle > 90: angle -= 180
+        if angle < -90: angle += 180
+
+        ax.annotate(
+            labels.get(name, name),
+            xy=(midpoint.x, midpoint.y),
+            xytext=offsets.get(name, (0, 0)),
+            textcoords='offset points',
+            fontsize=16,
+            fontweight='normal',
+            rotation=angle,
+            rotation_mode='anchor',
+            ha='center',
+            va='center',
+            path_effects=[pe.withStroke(linewidth=2, foreground='white')]
+        )
+
+
+def annotate_school(ax):
+    fb_school_poly.plot(ax=ax, color='grey', alpha=0.5)
+    pt = fb_school.iloc[0].geometry.representative_point()
+
+    ax.annotate(
+        'Primary\nSchool',
+        xy=(pt.x, pt.y),
+        xytext=(-10, -20),
+        textcoords='offset points',
+        fontsize=16,
+        fontweight='bold',
+        path_effects=[pe.withStroke(linewidth=3, foreground='white')],
+        alpha=0.8
+    )
+
+
+# =========================================================
+# ROW 1 — Speed Limits Map
+# =========================================================
+ax_a = fig.add_subplot(gs[0, 0])
+
+highlight = roads[roads['name'].isin(highlight_streets)]
+other_roads = roads[~roads['name'].isin(highlight_streets)]
+
+other_roads.plot(ax=ax_a, column='maxspeed',
+                 categorical=True, cmap='YlOrRd',
+                 linewidth=2, alpha=0.5, legend=False)
+
+highlight.plot(ax=ax_a, column='maxspeed',
+               categorical=True, cmap='YlOrRd',
+               linewidth=2, alpha=1)
+
+annotate_streets(ax_a, roads)
+annotate_school(ax_a)
+
+ax_a.set_axis_off()
+fig.suptitle(
+    "A Speed limits on roads within 1.3km walking catchment",
+    fontsize=28, fontweight='bold', y=0.92
+)
+
+
+# ------------------ Row 1 Legend ------------------
+ax_legend1 = fig.add_subplot(gs[0, 1])
+ax_legend1.axis('off')
+
+ax_legend1.text(0.0, 0.98,
+                "Speed limit before July 2025",
+                fontsize=22,
+                fontweight='bold',
+                va='top',
+                transform=ax_legend1.transAxes)
+
+box_width = 0.08
+box_height = 0.05
+y_start = 0.85
+y_step = 0.12
+
+for i, sl in enumerate(reversed(speed_limits_sorted)):
+    color = color_lookup[sl]
+    label = legend_labels_speed.get(sl, f"{sl} km/h")
+    y = y_start - i * y_step
+
+    ax_legend1.add_patch(
+        mpatches.Rectangle(
+            (0, y - box_height/2),
+            box_width,
+            box_height,
+            facecolor=color,
+            edgecolor='none',
+            transform=ax_legend1.transAxes
+        )
+    )
+
+    ax_legend1.text(
+        box_width + 0.02,
+        y,
+        label,
+        fontsize=20,
+        va='center',
+        transform=ax_legend1.transAxes
+    )
+
+
+# =========================================================
+# ROW 2 — 85th Percentile Speed
+# =========================================================
+ax_b1 = fig.add_subplot(gs[1, 0])
+ax_c1 = fig.add_subplot(gs[1, 1])
+
+for ax, df, title in zip(
+    [ax_b1, ax_c1],
+    [roads_mm, roads_f],
+    ["B Speeding incidents\nbased on map-matched trajectories",
+     "C Speeding incidents\nbased on filled trajectories"]
+):
+    df['color'] = df['mm_p85_over_maxspeed'].map(color_map) \
+        if 'mm' in title else df['f_p85_over_maxspeed'].map(color_map)
+
+    highlight = df[df['name'].isin(highlight_streets)]
+    other_roads = df[~df['name'].isin(highlight_streets)]
+
+    other_roads.plot(ax=ax, color=other_roads['color'], linewidth=2, alpha=0.5)
+    highlight.plot(ax=ax, color=highlight['color'], linewidth=2, alpha=1)
+
+    annotate_streets(ax, df)
+    annotate_school(ax)
+
+    ax.set_axis_off()
+    ax.set_title(title, fontsize=28, fontweight='bold')
+
+
+# Row 2 Legend
+pos_b1 = ax_b1.get_position()
+pos_c1 = ax_c1.get_position()
+
+legend_ax2 = fig.add_axes(
+    [pos_b1.x0, pos_b1.y0 - 0.03,
+     pos_c1.x1 - pos_b1.x0, 0.03]
+)
+legend_ax2.axis('off')
+
+handles2 = [
+    mpatches.Patch(color=color_map[False], label='below speed limit'),
+    mpatches.Patch(color=color_map[True], label='above speed limit')
+]
+
+legend_ax2.legend(handles=handles2,
+                  loc='center',
+                  ncol=2,
+                  frameon=False,
+                  fontsize=20)
+
+legend_ax2.text(0.5, 1.2,
+                "85th percentile speed",
+                fontsize=22,
+                fontweight='bold',
+                ha='center',
+                transform=legend_ax2.transAxes)
+
+
+# =========================================================
+# ROW 3 — % Vehicles Speeding
+# =========================================================
+ax_b2 = fig.add_subplot(gs[2, 0])
+ax_c2 = fig.add_subplot(gs[2, 1])
+
+for ax, col, title in zip(
+    [ax_b2, ax_c2],
+    ['mm_speeding_pct', 'f_speeding_pct'],
+    ["D % vehicles speeding\nmap-matched trajectories",
+     "E % vehicles speeding\nfilled trajectories"]
+):
+    highlight = roads_plot[roads_plot['name'].isin(highlight_streets)].copy()
+    other_roads = roads_plot[~roads_plot['name'].isin(highlight_streets)].copy()
+
+    other_roads['interval'] = pd.cut(other_roads[col], bins=intervals, include_lowest=True)
+    highlight['interval'] = pd.cut(highlight[col], bins=intervals, include_lowest=True)
+
+    other_roads['color_bin'] = other_roads['interval'].astype(str).map(bin_colors_str).fillna(nan_color)
+    highlight['color_bin'] = highlight['interval'].astype(str).map(bin_colors_str).fillna(nan_color)
+
+    other_roads.plot(ax=ax, color=other_roads['color_bin'], linewidth=2, alpha=0.9)
+    highlight.plot(ax=ax, color=highlight['color_bin'], linewidth=2, alpha=1)
+
+    annotate_streets(ax, roads_plot)
+    annotate_school(ax)
+
+    ax.set_axis_off()
+    ax.set_title(title, fontsize=28, fontweight='bold')
+
+
+# Row 3 Legend
+pos_b2 = ax_b2.get_position()
+pos_c2 = ax_c2.get_position()
+
+legend_ax3 = fig.add_axes(
+    [pos_b2.x0, pos_b2.y0 - 0.03,
+     pos_c2.x1 - pos_b2.x0, 0.03]
+)
+legend_ax3.axis('off')
+
+rounded_labels = {}
+for interval_str in bin_colors_str.keys():
+    nums = re.findall(r"[\d.]+", interval_str)
+    left, right = map(int, map(float, nums))
+    label = f"{left}-{right}%" if left == 0 else f">{left}-{right}%"
+    rounded_labels[interval_str] = label
+
+handles3 = [
+    mpatches.Patch(color=col, label=rounded_labels[k])
+    for k, col in bin_colors_str.items()
+]
+
+legend_ax3.legend(handles=handles3,
+                  loc='center',
+                  ncol=len(handles3),
+                  frameon=False,
+                  fontsize=20)
+
+legend_ax3.text(0.5, 1.2,
+                "% of vehicles speeding",
+                fontsize=22,
+                fontweight='bold',
+                ha='center',
+                transform=legend_ax3.transAxes)
+
+fig.savefig(r"E:\paper2\Figures\RoadNetworkCoverage\final/FreemansBay_ProportionOfSpeedingIncidents_legendLargeToSmall_2.svg", dpi=300, bbox_inches='tight') 
+plt.show()
+
+
+#%% manual breaks based on Jenks
+# =========================================================
+# Jenks Classification for % Speeding
+# =========================================================
+#all_vals = pd.concat([
+#    roads_plot['mm_speeding_pct'].dropna(),
+#    roads_plot['f_speeding_pct'].dropna()
+#]).to_numpy()
+
+#n_classes = 7
+#jenks_breaks = jenkspy.jenks_breaks(all_vals, n_classes)
+#intervals = pd.IntervalIndex.from_breaks(jenks_breaks, closed='right')
+
+#colors_map_pct = plt.cm.viridis_r(np.linspace(0, 1, len(intervals)))
+#bin_colors = dict(zip(intervals, colors_map_pct))
+#bin_colors_str = {str(k): v for k, v in bin_colors.items()}
+
+
+import matplotlib.pyplot as plt
+import matplotlib.patches as mpatches
+import matplotlib.patheffects as pe
+import matplotlib.gridspec as gridspec
+import numpy as np
+import pandas as pd
+import math
+import re
+
+# -----------------------------
+# Settings
+# -----------------------------
+highlight_streets = ['Hobson Street', 'Franklin Road', 'Nelson Street']
+speed_limits_sorted = sorted(roads_plot['maxspeed'].dropna().unique())
+colors_speed = plt.get_cmap("YlOrRd")(np.linspace(0.2, 0.9, len(speed_limits_sorted)))
+color_lookup = dict(zip(speed_limits_sorted, colors_speed))
+
+color_map = {False: 'grey', True: '#de2d26'}
+legend_labels_speed = {
+    30: "30 km/h ➜ 90% survival chance",
+    50: "50 km/h ➜ 20% survival chance"
+}
+
+# -----------------------------
+# Manual bins for % speeding (D & E)
+# -----------------------------
+manual_bins = [0, 5, 15, 20, 30, 45, 60, roads_plot[['mm_speeding_pct','f_speeding_pct']].max().max()]
+intervals = pd.IntervalIndex.from_breaks(manual_bins, closed='right')
+
+cmap_viridis = plt.cm.viridis_r  # reversed so yellow = min
+colors_map_pct = [cmap_viridis(i / (len(intervals)-1)) for i in range(len(intervals))]
+bin_colors = dict(zip(intervals, colors_map_pct))
+bin_colors_str = {str(k): v for k, v in bin_colors.items()}
+nan_color = '#d3d3d3'
+
+legend_labels_pct = ["0–5%", ">5–15%", ">15–20%", ">20–30%", ">30–45%", ">45–60%", f">{manual_bins[-2]}–{manual_bins[-1]}%"]
+
+# -----------------------------
+# Prepare roads
+# -----------------------------
+roads = osm_roads_fbCatchment_speeds.copy()
+roads['maxspeed'] = roads['maxspeed'].apply(lambda x: int(x) if not np.isnan(x) else np.nan)
+roads['maxspeed'] = roads['maxspeed'].astype('category')
+roads['maxspeed'] = roads['maxspeed'].cat.set_categories(sorted(roads['maxspeed'].dropna().unique()), ordered=True)
+
+roads_mm = roads[roads['mm_p85_over_maxspeed'].notna()]
+roads_f  = roads[roads['f_p85_over_maxspeed'].notna()]
+
+roads_plot = speeding_prop_osm.copy()
+roads_plot = roads_plot[roads_plot['maxspeed'].notna()]
+
+# -----------------------------
+# Helper functions
+# -----------------------------
+def annotate_streets(ax, gdf):
+    highlight = gdf[gdf['name'].isin(highlight_streets)]
+    highlight_merged = highlight.dissolve(by='name')
+    for name, row in highlight_merged.iterrows():
+        geom = row.geometry
+        line = list(geom.geoms)[0] if geom.geom_type == 'MultiLineString' else geom
+        midpoint = line.interpolate(0.5, normalized=True)
+        start, end = line.coords[0], line.coords[-1]
+        angle = math.degrees(math.atan2(end[1] - start[1], end[0] - start[0]))
+        if angle > 90: angle -= 180
+        if angle < -90: angle += 180
+        ax.annotate(
+            labels.get(name, name),
+            xy=(midpoint.x, midpoint.y),
+            xytext=offsets.get(name, (0,0)),
+            textcoords='offset points',
+            fontsize=16,
+            fontweight='normal',
+            rotation=angle,
+            rotation_mode='anchor',
+            ha='center',
+            va='center',
+            path_effects=[pe.withStroke(linewidth=2, foreground='white')]
+        )
+
+def annotate_school(ax):
+    fb_school_poly.plot(ax=ax, color='grey', alpha=0.5)
+    pt = fb_school.iloc[0].geometry.representative_point()
+    ax.annotate(
+        'Primary\nSchool',
+        xy=(pt.x, pt.y),
+        xytext=(-10, -20),
+        textcoords='offset points',
+        fontsize=16,
+        fontweight='bold',
+        path_effects=[pe.withStroke(linewidth=3, foreground='white')],
+        alpha=0.8
+    )
+
+# -----------------------------
+# Figure layout
+# -----------------------------
+fig = plt.figure(figsize=(22, 30))
+gs = gridspec.GridSpec(3, 2, height_ratios=[1,1,1], figure=fig, hspace=0.28, wspace=0.02)
+
+# -----------------------------
+# Row 1: Speed limits (Map A)
+# -----------------------------
+ax_a = fig.add_subplot(gs[0, 0])
+highlight = roads[roads['name'].isin(highlight_streets)]
+other_roads = roads[~roads['name'].isin(highlight_streets)]
+other_roads.plot(ax=ax_a, column='maxspeed', categorical=True, cmap='YlOrRd', linewidth=2, alpha=0.5, legend=False)
+highlight.plot(ax=ax_a, column='maxspeed', categorical=True, cmap='YlOrRd', linewidth=2, alpha=1)
+annotate_streets(ax_a, roads)
+annotate_school(ax_a)
+ax_a.set_axis_off()
+fig.suptitle("A Speed limits on roads within 1.3km walking catchment", fontsize=28, fontweight='bold', y=0.92)
+
+# Row 1 Legend
+ax_legend1 = fig.add_subplot(gs[0,1])
+ax_legend1.axis('off')
+ax_legend1.text(0.0, 0.98, "Speed limit before July 2025", fontsize=22, fontweight='bold', va='top', transform=ax_legend1.transAxes)
+box_width, box_height, y_start, y_step = 0.08, 0.05, 0.85, 0.12
+for i, sl in enumerate(reversed(speed_limits_sorted)):
+    color = color_lookup[sl]
+    label = legend_labels_speed.get(sl, f"{sl} km/h")
+    y = y_start - i*y_step
+    ax_legend1.add_patch(mpatches.Rectangle((0,y-box_height/2), box_width, box_height, facecolor=color, edgecolor='none', transform=ax_legend1.transAxes))
+    ax_legend1.text(box_width+0.02, y, label, fontsize=20, va='center', transform=ax_legend1.transAxes)
+
+# -----------------------------
+# Row 2: 85th percentile speed (Maps B & C)
+# -----------------------------
+ax_b1 = fig.add_subplot(gs[1,0])
+ax_c1 = fig.add_subplot(gs[1,1])
+for ax, df, title in zip([ax_b1, ax_c1],[roads_mm, roads_f],["B Speeding incidents\nbased on map-matched trajectories","C Speeding incidents\nbased on filled trajectories"]):
+    df['color'] = df['mm_p85_over_maxspeed'].map(color_map) if 'mm' in title else df['f_p85_over_maxspeed'].map(color_map)
+    highlight = df[df['name'].isin(highlight_streets)]
+    other_roads = df[~df['name'].isin(highlight_streets)]
+    other_roads.plot(ax=ax, color=other_roads['color'], linewidth=2, alpha=0.5)
+    highlight.plot(ax=ax, color=highlight['color'], linewidth=2, alpha=1)
+    annotate_streets(ax, df)
+    annotate_school(ax)
+    ax.set_axis_off()
+    ax.set_title(title, fontsize=28, fontweight='bold')
+
+# Row 2 Legend
+pos_b1 = ax_b1.get_position()
+pos_c1 = ax_c1.get_position()
+legend_ax2 = fig.add_axes([pos_b1.x0, pos_b1.y0-0.03, pos_c1.x1-pos_b1.x0, 0.03])
+legend_ax2.axis('off')
+handles2 = [mpatches.Patch(color=color_map[False], label='below speed limit'),
+            mpatches.Patch(color=color_map[True], label='above speed limit')]
+legend_ax2.legend(handles=handles2, loc='center', ncol=2, frameon=False, fontsize=20)
+legend_ax2.text(0.5, 1.2, "85th percentile speed", fontsize=22, fontweight='bold', ha='center', transform=legend_ax2.transAxes)
+
+# -----------------------------
+# Row 3: % Vehicles speeding (Maps D & E)
+# -----------------------------
+ax_b2 = fig.add_subplot(gs[2,0])
+ax_c2 = fig.add_subplot(gs[2,1])
+for ax, col, title in zip([ax_b2, ax_c2], ['mm_speeding_pct','f_speeding_pct'], ["D % vehicles speeding\nmap-matched trajectories","E % vehicles speeding\nfilled trajectories"]):
+    highlight = roads_plot[roads_plot['name'].isin(highlight_streets)].copy()
+    other_roads = roads_plot[~roads_plot['name'].isin(highlight_streets)].copy()
+    other_roads['interval'] = pd.cut(other_roads[col], bins=intervals, include_lowest=True)
+    highlight['interval'] = pd.cut(highlight[col], bins=intervals, include_lowest=True)
+    other_roads['color_bin'] = other_roads['interval'].astype(str).map(bin_colors_str).fillna(nan_color)
+    highlight['color_bin'] = highlight['interval'].astype(str).map(bin_colors_str).fillna(nan_color)
+    other_roads.plot(ax=ax, color=other_roads['color_bin'], linewidth=2, alpha=0.9)
+    highlight.plot(ax=ax, color=highlight['color_bin'], linewidth=2, alpha=1)
+    annotate_streets(ax, roads_plot)
+    annotate_school(ax)
+    ax.set_axis_off()
+    ax.set_title(title, fontsize=28, fontweight='bold')
+
+# Row 3 Legend
+pos_b2 = ax_b2.get_position()
+pos_c2 = ax_c2.get_position()
+legend_ax3 = fig.add_axes([pos_b2.x0, pos_b2.y0-0.03, pos_c2.x1-pos_b2.x0, 0.03])
+legend_ax3.axis('off')
+
+# Round only the last label to remove decimal
+legend_labels_pct[-1] = legend_labels_pct[-1].replace(f"{roads_plot[['mm_speeding_pct','f_speeding_pct']].max().max():.1f}", 
+                                                      f"{int(roads_plot[['mm_speeding_pct','f_speeding_pct']].max().max())}")
+
+# Then create legend as before
+handles3 = [mpatches.Patch(color=col, label=lbl) for col, lbl in zip(colors_map_pct, legend_labels_pct)]
+legend_ax3.legend(handles=handles3, loc='center', ncol=len(handles3), frameon=False, fontsize=20)
+legend_ax3.text(0.5, 1.2, "% of vehicles speeding", fontsize=22, fontweight='bold', ha='center', transform=legend_ax3.transAxes)
+
+
+handles3 = [mpatches.Patch(color=col, label=lbl) for col, lbl in zip(colors_map_pct, legend_labels_pct)]
+legend_ax3.legend(handles=handles3, loc='center', ncol=len(handles3), frameon=False, fontsize=20)
+legend_ax3.text(0.5,1.2,"% of vehicles speeding", fontsize=22, fontweight='bold', ha='center', transform=legend_ax3.transAxes)
+
+fig.savefig(r"E:\paper2\Figures\RoadNetworkCoverage\final/FreemansBay_ProportionOfSpeedingIncidents_legendLargeToSmall_2.svg", dpi=300, bbox_inches='tight') 
+plt.show()
+
+
+#%% look at median speed instead to class speeding incidents
+roads_mm_median = roads[roads['mm_median_over_maxspeed'].notna()]  # for B
+roads_f_median  = roads[roads['f_median_over_maxspeed'].notna()]  # for C
+
+import matplotlib.pyplot as plt
+import matplotlib.patches as mpatches
+import matplotlib.patheffects as pe
+import math
+import matplotlib.gridspec as gridspec
+
+# Highlight streets
+highlight_streets = ['Hobson Street', 'Franklin Road', 'Nelson Street']
+
+# Color mapping for Boolean median-over-limit
+color_map = {False: 'grey', True: '#de2d26'}
+
+# -----------------------------
+# Prepare roads
+# -----------------------------
+roads_mm_median = roads[roads['mm_median_over_maxspeed'].notna()]  # for B
+roads_f_median  = roads[roads['f_median_over_maxspeed'].notna()]  # for C
+
+# Figure
+fig = plt.figure(figsize=(18, 12))
+gs = gridspec.GridSpec(1, 2, width_ratios=[1, 1], figure=fig, wspace=0.05)
+
+# -----------------------------
+# Helper functions
+# -----------------------------
+def annotate_streets(ax, gdf):
+    highlight = gdf[gdf['name'].isin(highlight_streets)]
+    highlight_merged = highlight.dissolve(by='name')
+    for name, row in highlight_merged.iterrows():
+        geom = row.geometry
+        line = list(geom.geoms)[0] if geom.geom_type == 'MultiLineString' else geom
+        midpoint = line.interpolate(0.5, normalized=True)
+        start, end = line.coords[0], line.coords[-1]
+        angle = math.degrees(math.atan2(end[1]-start[1], end[0]-start[0]))
+        if angle > 90: angle -= 180
+        if angle < -90: angle += 180
+        ax.annotate(
+            labels.get(name,name),
+            xy=(midpoint.x, midpoint.y),
+            xytext=offsets.get(name,(0,0)),
+            textcoords='offset points',
+            fontsize=16,
+            fontweight='normal',
+            rotation=angle,
+            rotation_mode='anchor',
+            ha='center',
+            va='center',
+            path_effects=[pe.withStroke(linewidth=2, foreground='white')]
+        )
+
+def annotate_school(ax):
+    fb_school_poly.plot(ax=ax, color='grey', alpha=0.5)
+    pt = fb_school.iloc[0].geometry.representative_point()
+    ax.annotate(
+        'Primary\nSchool',
+        xy=(pt.x, pt.y),
+        xytext=(-10,-20),
+        textcoords='offset points',
+        fontsize=16,
+        fontweight='bold',
+        path_effects=[pe.withStroke(linewidth=3, foreground='white')],
+        alpha=0.8
+    )
+
+# -----------------------------
+# Plot B: Median map-matched
+# -----------------------------
+ax_b = fig.add_subplot(gs[0, 0])
+highlight = roads_mm_median[roads_mm_median['name'].isin(highlight_streets)]
+other_roads = roads_mm_median[~roads_mm_median['name'].isin(highlight_streets)]
+
+# Assign colors
+other_roads['color'] = other_roads['mm_median_over_maxspeed'].map(color_map)
+highlight['color'] = highlight['mm_median_over_maxspeed'].map(color_map)
+
+other_roads.plot(ax=ax_b, color=other_roads['color'], linewidth=2, alpha=0.5)
+highlight.plot(ax=ax_b, color=highlight['color'], linewidth=2, alpha=1)
+
+annotate_streets(ax_b, roads_mm_median)
+annotate_school(ax_b)
+ax_b.set_axis_off()
+ax_b.set_title("A Median speed incidents\nmap-matched trajectories", fontsize=22, fontweight='bold')
+
+# -----------------------------
+# Plot C: Median filled
+# -----------------------------
+ax_c = fig.add_subplot(gs[0, 1])
+highlight = roads_f_median[roads_f_median['name'].isin(highlight_streets)]
+other_roads = roads_f_median[~roads_f_median['name'].isin(highlight_streets)]
+
+# Assign colors
+other_roads['color'] = other_roads['f_median_over_maxspeed'].map(color_map)
+highlight['color'] = highlight['f_median_over_maxspeed'].map(color_map)
+
+other_roads.plot(ax=ax_c, color=other_roads['color'], linewidth=2, alpha=0.5)
+highlight.plot(ax=ax_c, color=highlight['color'], linewidth=2, alpha=1)
+
+annotate_streets(ax_c, roads_f_median)
+annotate_school(ax_c)
+ax_c.set_axis_off()
+ax_c.set_title("B Median speed incidents\nfilled trajectories", fontsize=22, fontweight='bold')
+
+# -----------------------------
+# Legend for B & C
+# -----------------------------
+pos_b = ax_b.get_position()
+pos_c = ax_c.get_position()
+legend_ax = fig.add_axes([pos_b.x0, pos_b.y0 - 0.05, pos_c.x1 - pos_b.x0, 0.03])
+legend_ax.axis('off')
+handles = [
+    mpatches.Patch(color=color_map[False], label='Below speed limit'),
+    mpatches.Patch(color=color_map[True], label='Above speed limit')
+]
+legend_ax.legend(handles=handles, loc='center', ncol=2, frameon=False, fontsize=16)
+legend_ax.text(0.5, 1.2, "Median speed", fontsize=18, fontweight='bold', ha='center', transform=legend_ax.transAxes)
+
+fig.savefig(r"E:\paper2\Figures\RoadNetworkCoverage\final/FreemansBay_SpeedingIncidentsBasedOnMedianSpeed.svg", dpi=300, bbox_inches='tight') 
 plt.show()
 
 
