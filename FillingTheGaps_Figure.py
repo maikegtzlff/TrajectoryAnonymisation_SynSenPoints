@@ -726,9 +726,9 @@ ax.set_aspect('equal')
 
 # create legend handles 
 legend_elements = [
-    Line2D([0], [0], color='black', lw=2, label=r'Trajectory ($t$)'),
-    Line2D([0], [0], color='#cb1f73', lw=2, label='Cloaked $t$'),
-    Line2D([0], [0], color='#e03a3c', lw=2, label='Map-matched $t$'),
+    Line2D([0], [0], color='black', lw=2, label=r'Trajectory $t$'),
+    Line2D([0], [0], color='#cb1f73', lw=2, label=r'Cloaked $t_c$'),
+    Line2D([0], [0], color='#e03a3c', lw=2, label=r'Map-matched $t_m$'),
     Line2D([0], [0], color='#383a6b', lw=2, label='Shortest path'),
 
     Patch(facecolor='#564148', edgecolor='#564148', alpha=0.5, label='MCP'),
@@ -736,8 +736,8 @@ legend_elements = [
 
     Line2D([0], [0], color='#008482', marker='o', lw=0, markersize=6, alpha=0.3, label='Stop point'),
     Line2D([0], [0], color='black', marker='x', lw=0, markersize=6, label='Centroid'),
-    Line2D([0], [0], color='#cb1f73', marker='o', lw=0, markersize=6, label='Trajectory point'),
-    Line2D([0], [0], color='#383a6b', marker='o', lw=0, markersize=5, label='Synthetic points')
+    Line2D([0], [0], color='#cb1f73', marker='o', lw=0, markersize=6, label=r'Trajectory point $t_m$'),
+    Line2D([0], [0], color='#383a6b', marker='o', lw=0, markersize=5, label=r'Synthetic point $t_f$')
 ]
 
 # standard legend with frame
