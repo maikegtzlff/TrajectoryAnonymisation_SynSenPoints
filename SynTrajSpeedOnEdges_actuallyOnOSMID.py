@@ -1314,9 +1314,9 @@ Ranui_sen_shortestroute['destination_point_id_t_lookup'] = Ranui_sen_shortestrou
 #Ranui_sen_shortestroute.head()
 
 if "shortest_path_id_od" in Ranui_sen_shortestroute.columns:
-    print("✅ Column exists")
+    print("column exists")
 else:
-    print("❌ Column not found")
+    print("column not found")
 
 
 #%% now add timestamps for origin
