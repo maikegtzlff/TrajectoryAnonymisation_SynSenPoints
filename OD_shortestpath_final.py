@@ -136,10 +136,10 @@ print(n_sp_u['count'].max())
 import geopandas as gpd
 
 
-# 1️⃣ Compute approximate memory per user
+# Compute approximate memory per user
 user_mem = gdf.groupby('uid').apply(lambda x: x.memory_usage(index=True, deep=True).sum())
 
-# 2️⃣ Sort users by memory (largest first) for greedy split
+# Sort users by memory (largest first) for greedy split
 user_mem_sorted = user_mem.sort_values(ascending=False)
 
 gdf1_users = []
@@ -147,7 +147,7 @@ gdf2_users = []
 mem1 = 0
 mem2 = 0
 
-# 3️⃣ Greedy assignment: add user to the GeoDataFrame with smaller total memory
+# Greedy assignment: add user to the GeoDataFrame with smaller total memory
 for uid, mem in user_mem_sorted.items():
     if mem1 <= mem2:
         gdf1_users.append(uid)
@@ -156,11 +156,11 @@ for uid, mem in user_mem_sorted.items():
         gdf2_users.append(uid)
         mem2 += mem
 
-# 4️⃣ Filter original GeoDataFrame by these user sets
+# Filter original GeoDataFrame by these user sets
 gdf1 = gdf[gdf['uid'].isin(gdf1_users)].copy()
 gdf2 = gdf[gdf['uid'].isin(gdf2_users)].copy()
 
-# 5️⃣ Ensure geometry column is set correctly
+# Ensure geometry column is set correctly
 gdf1 = gpd.GeoDataFrame(gdf1, geometry='geometry', crs=gdf.crs)
 gdf2 = gpd.GeoDataFrame(gdf2, geometry='geometry', crs=gdf.crs)
 
