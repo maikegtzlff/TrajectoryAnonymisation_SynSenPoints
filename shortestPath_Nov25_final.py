@@ -94,7 +94,7 @@ od_gdf = pd.concat([fail_df, success_gdf])
 od_gdf.head()
 
 #%% worker function
-# 1️⃣ Find nearest nodes in the graph
+# Find nearest nodes in the graph
 def nearest_node(G, lon, lat):
     # Simple linear search; for large graphs use KDTree for speed
     nearest = min(
