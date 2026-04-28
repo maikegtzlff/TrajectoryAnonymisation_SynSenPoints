@@ -229,7 +229,7 @@ traj_filled_release_speed.to_parquet(r'E:\paper2\Figures\dfs/filled_traj_speed.p
 import matplotlib.pyplot as plt
 import seaborn as sns
 
-# Convert m/s → km/h
+# Convert m/s to km/h
 traj_filled_release_speed['speed_kmh'] = traj_filled_release_speed['speed'] * 3.6
 
 # Set ggplot style
@@ -403,7 +403,7 @@ traj_collection_cloaked.add_speed(
 #%% what is my median speed?
 traj_cloaked_speed = traj_collection_cloaked.to_point_gdf()
 
-# Convert m/s → km/h
+# Convert m/s to km/h
 traj_cloaked_speed['cloaked_speed_kmh'] = traj_cloaked_speed['speed'] * 3.6
 
 print(traj_cloaked_speed.cloaked_speed_kmh.median()) # 25
